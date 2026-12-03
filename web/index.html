@@ -13,160 +13,133 @@
         
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: #1a1a2e;
-            color: #e0e0e0;
+            background: #333333;
+            color: #dddddd;
             min-height: 100vh;
         }
         
         .header {
-            background: linear-gradient(135deg, #16213e 0%, #0f3460 100%);
-            padding: 20px;
-            border-bottom: 2px solid #0f3460;
+            background: #222222;
+            padding: 12px;
+            border-bottom: 1px solid #555;
         }
         
         .header h1 {
-            color: #e94560;
-            font-size: 24px;
-            margin-bottom: 10px;
+            color: #ff5555;
+            font-size: 18px;
+            margin-bottom: 4px;
         }
         
         .header p {
-            color: #a0a0a0;
-            font-size: 14px;
+            color: #aaa;
+            font-size: 11px;
         }
         
         .container {
             max-width: 1400px;
             margin: 0 auto;
-            padding: 20px;
+            padding: 15px;
+        }
+        
+        .top-row {
+            display: flex;
+            gap: 15px;
         }
         
         .file-upload-section {
-            background: #16213e;
-            border-radius: 10px;
-            padding: 20px;
-            margin-bottom: 20px;
-            border: 1px solid #0f3460;
-        }
-        
-        .file-upload-section h2 {
-            color: #e94560;
-            margin-bottom: 15px;
-            font-size: 18px;
-        }
-        
-        .file-upload-box {
-            display: flex;
-            gap: 20px;
-            flex-wrap: wrap;
-        }
-        
-        .file-box {
-            flex: 1;
-            min-width: 300px;
-            border: 2px dashed #0f3460;
-            border-radius: 8px;
-            padding: 30px;
-            text-align: center;
-            cursor: pointer;
-            transition: all 0.3s;
-            background: #1a1a2e;
-        }
-        
-        .file-box:hover {
-            border-color: #e94560;
-            background: #16213e;
-        }
-        
-        .file-box.drag-over {
-            border-color: #e94560;
-            background: #16213e;
-        }
-        
-        .file-box input[type="file"] {
-            display: none;
-        }
-        
-        .file-box label {
-            cursor: pointer;
-            display: block;
-        }
-        
-        .file-box i {
-            font-size: 48px;
-            color: #0f3460;
-            margin-bottom: 15px;
-        }
-        
-        .file-box p {
-            color: #a0a0a0;
-            font-size: 14px;
-            margin-bottom: 10px;
-        }
-        
-        .file-box .file-name {
-            color: #4ade80;
-            font-size: 12px;
-            word-break: break-all;
-            margin-top: 10px;
-            padding: 8px;
-            background: #0f3460;
-            border-radius: 4px;
+            flex: 0 0 300px;
         }
         
         .parameters-section {
-            background: #16213e;
-            border-radius: 10px;
-            padding: 20px;
-            margin-bottom: 20px;
-            border: 1px solid #0f3460;
+            flex: 1;
+        }
+        
+        .file-upload-section {
+            background: #222222;
+            border-radius: 6px;
+            padding: 10px;
+            border: 1px solid #555;
+        }
+        
+        .file-upload-section h2 {
+            color: #ff5555;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+        
+        .file-upload-simple {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .file-input {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .file-input input[type="text"] {
+            flex: 1;
+            min-width: 150px;
+            padding: 6px;
+            border: 1px solid #555;
+            border-radius: 3px;
+            background: #333;
+            color: #ddd;
+            font-size: 11px;
+        }
+        
+        .parameters-section {
+            background: #222222;
+            border-radius: 6px;
+            padding: 10px;
+            margin-bottom: 10px;
+            border: 1px solid #555;
         }
         
         .parameters-section h2 {
-            color: #e94560;
-            margin-bottom: 15px;
-            font-size: 18px;
+            color: #ff5555;
+            margin-bottom: 8px;
+            font-size: 14px;
         }
         
         .params-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 20px;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 3px;
         }
         
         .param-group {
-            background: #1a1a2e;
-            border-radius: 8px;
-            padding: 15px;
-            border: 1px solid #0f3460;
+            background: #333333;
+            border-radius: 3px;
+            padding: 4px;
+            border: 1px solid #555;
+            display: flex;
+            align-items: center;
+            gap: 6px;
         }
         
         .param-group label {
-            display: block;
-            color: #e0e0e0;
-            font-size: 12px;
-            margin-bottom: 8px;
+            color: #ccc;
+            font-size: 9px;
             font-weight: 500;
+            min-width: 80px;
         }
         
         .param-group .value-display {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 8px;
-        }
-        
-        .param-group .value-display span {
-            color: #4ade80;
-            font-size: 14px;
+            color: #ddd;
+            font-size: 11px;
             font-weight: bold;
+            min-width: 45px;
+            text-align: right;
         }
         
         .param-group input[type="range"] {
-            width: 100%;
-            height: 6px;
-            border-radius: 3px;
-            background: #0f3460;
+            flex: 1;
+            height: 3px;
+            border-radius: 2px;
+            background: #555;
             outline: none;
             -webkit-appearance: none;
         }
@@ -174,41 +147,41 @@
         .param-group input[type="range"]::-webkit-slider-thumb {
             -webkit-appearance: none;
             appearance: none;
-            width: 18px;
-            height: 18px;
+            width: 12px;
+            height: 12px;
             border-radius: 50%;
-            background: #e94560;
+            background: #ff5555;
             cursor: pointer;
         }
         
         .param-group input[type="range"]::-moz-range-thumb {
-            width: 18px;
-            height: 18px;
+            width: 12px;
+            height: 12px;
             border-radius: 50%;
-            background: #e94560;
+            background: #ff5555;
             cursor: pointer;
             border: none;
         }
         
         .visualization-section {
-            background: #16213e;
-            border-radius: 10px;
-            padding: 20px;
-            border: 1px solid #0f3460;
-            margin-bottom: 20px;
+            background: #222222;
+            border-radius: 6px;
+            padding: 10px;
+            border: 1px solid #555;
+            margin-bottom: 10px;
         }
         
         .visualization-section h2 {
-            color: #e94560;
-            margin-bottom: 15px;
-            font-size: 18px;
+            color: #ff5555;
+            margin-bottom: 8px;
+            font-size: 14px;
         }
         
         .canvas-container {
             width: 100%;
-            height: 500px;
-            background: #0a0a14;
-            border-radius: 8px;
+            height: 350px;
+            background: #111;
+            border-radius: 4px;
             position: relative;
             overflow: hidden;
         }
@@ -226,34 +199,34 @@
         }
         
         .btn {
-            padding: 10px 20px;
+            padding: 6px 12px;
             border: none;
-            border-radius: 6px;
+            border-radius: 3px;
             cursor: pointer;
-            font-size: 14px;
+            font-size: 11px;
             font-weight: 500;
             transition: all 0.3s;
             display: flex;
             align-items: center;
-            gap: 8px;
+            gap: 4px;
         }
         
         .btn-primary {
-            background: #e94560;
+            background: #ff5555;
             color: white;
         }
         
         .btn-primary:hover {
-            background: #c73652;
+            background: #dd4444;
         }
         
         .btn-secondary {
-            background: #0f3460;
-            color: #e0e0e0;
+            background: #555;
+            color: #ccc;
         }
         
         .btn-secondary:hover {
-            background: #1a2e4a;
+            background: #666;
         }
         
         .btn:disabled {
@@ -262,38 +235,38 @@
         }
         
         .status-bar {
-            background: #16213e;
-            border-radius: 10px;
-            padding: 15px 20px;
-            border: 1px solid #0f3460;
-            margin-bottom: 20px;
+            background: #222222;
+            border-radius: 6px;
+            padding: 8px 12px;
+            border: 1px solid #555;
+            margin-bottom: 10px;
         }
         
         .status-bar h3 {
-            color: #e94560;
-            margin-bottom: 10px;
-            font-size: 14px;
+            color: #ff5555;
+            margin-bottom: 6px;
+            font-size: 11px;
         }
         
         .status-items {
             display: flex;
-            gap: 20px;
+            gap: 10px;
             flex-wrap: wrap;
-            font-size: 12px;
+            font-size: 10px;
         }
         
         .status-item {
             display: flex;
             align-items: center;
-            gap: 8px;
+            gap: 4px;
         }
         
         .status-item i {
-            color: #4ade80;
+            color: #ddd;
         }
         
         .status-item.error i {
-            color: #e94560;
+            color: #ff5555;
         }
         
         .loading-spinner {
@@ -311,53 +284,53 @@
         }
         
         .export-section {
-            background: #16213e;
-            border-radius: 10px;
-            padding: 20px;
-            border: 1px solid #0f3460;
-            margin-bottom: 20px;
+            background: #222222;
+            border-radius: 6px;
+            padding: 10px;
+            border: 1px solid #555;
+            margin-bottom: 10px;
         }
         
         .export-section h2 {
-            color: #e94560;
-            margin-bottom: 15px;
-            font-size: 18px;
+            color: #ff5555;
+            margin-bottom: 8px;
+            font-size: 14px;
         }
         
         .export-options {
             display: flex;
-            gap: 15px;
+            gap: 8px;
             align-items: center;
-            margin-bottom: 15px;
+            margin-bottom: 8px;
         }
         
         .radio-group {
             display: flex;
-            gap: 15px;
+            gap: 8px;
             align-items: center;
         }
         
         .radio-option {
             display: flex;
             align-items: center;
-            gap: 8px;
+            gap: 4px;
             cursor: pointer;
         }
         
         .radio-option input[type="radio"] {
-            accent-color: #e94560;
+            accent-color: #ff5555;
         }
         
         .radio-option label {
-            color: #e0e0e0;
-            font-size: 14px;
+            color: #ccc;
+            font-size: 11px;
             cursor: pointer;
         }
         
         .download-link {
             color: #4ade80;
             text-decoration: none;
-            font-size: 14px;
+            font-size: 11px;
             word-break: break-all;
         }
         
@@ -387,105 +360,79 @@
     </div>
     
     <div class="container">
+        <div class="top-row">
         <!-- File Upload Section -->
         <div class="file-upload-section">
-            <h2>📁 Input Files</h2>
-            <div class="file-upload-box">
-                <div class="file-box" id="gpx-box">
-                    <label for="gpx-upload">
-                        <div style="font-size: 48px; color: #0f3460; margin-bottom: 15px;">📍</div>
-                        <p><strong>GPX File</strong></p>
-                        <p>Drag & drop or click to upload</p>
-                        <div class="file-name" id="gpx-name">No file selected</div>
-                    </label>
-                    <input type="file" id="gpx-upload" accept=".gpx">
+            <h2>Input Files</h2>
+            <div class="file-upload-simple">
+                <div class="file-input">
+                    <button class="btn btn-secondary" onclick="document.getElementById('gpx-upload').click()">GPX</button>
+                    <input type="text" id="gpx-text" placeholder="No GPX file selected" readonly>
+                    <input type="file" id="gpx-upload" accept=".gpx" style="display:none" onchange="handleFileSelect(this, 'gpx')">
                 </div>
-                
-                <div class="file-box" id="dem-box">
-                    <label for="dem-upload">
-                        <div style="font-size: 48px; color: #0f3460; margin-bottom: 15px;">🗻</div>
-                        <p><strong>DEM File (GeoTIFF)</strong></p>
-                        <p>Drag & drop or click to upload</p>
-                        <div class="file-name" id="dem-name">No file selected</div>
-                    </label>
-                    <input type="file" id="dem-upload" accept=".tif,.tiff">
+                <div class="file-input">
+                    <button class="btn btn-secondary" onclick="document.getElementById('dem-upload').click()">DEM</button>
+                    <input type="text" id="dem-text" placeholder="No DEM file selected" readonly>
+                    <input type="file" id="dem-upload" accept=".tif,.tiff" style="display:none" onchange="handleFileSelect(this, 'dem')">
                 </div>
             </div>
         </div>
         
         <!-- Parameters Section -->
         <div class="parameters-section">
-            <h2>⚙️ Parameters</h2>
+            <h2>Parameters</h2>
             <div class="params-grid">
                 <div class="param-group">
                     <label for="max-dimension">Max Dimension (mm)</label>
-                    <div class="value-display">
-                        <span id="max-dimension-value">300.0</span>
-                    </div>
+                    <span class="value-display" id="max-dimension-value">300.0</span>
                     <input type="range" id="max-dimension" min="50" max="1000" step="10" value="300">
                 </div>
                 
                 <div class="param-group">
                     <label for="margin">Margin (km)</label>
-                    <div class="value-display">
-                        <span id="margin-value">10.0</span>
-                    </div>
+                    <span class="value-display" id="margin-value">10.0</span>
                     <input type="range" id="margin" min="0" max="50" step="1" value="10">
                 </div>
                 
                 <div class="param-group">
-                    <label for="base">Base Thickness (mm)</label>
-                    <div class="value-display">
-                        <span id="base-value">4.0</span>
-                    </div>
+                    <label for="base">Base (mm)</label>
+                    <span class="value-display" id="base-value">4.0</span>
                     <input type="range" id="base" min="1" max="20" step="0.5" value="4">
                 </div>
                 
                 <div class="param-group">
                     <label for="relief">Relief (mm)</label>
-                    <div class="value-display">
-                        <span id="relief-value">12.0</span>
-                    </div>
+                    <span class="value-display" id="relief-value">12.0</span>
                     <input type="range" id="relief" min="1" max="50" step="1" value="12">
                 </div>
                 
                 <div class="param-group">
-                    <label for="vertical-exag">Vertical Exaggeration</label>
-                    <div class="value-display">
-                        <span id="vertical-exag-value">1.5</span>
-                    </div>
+                    <label for="vertical-exag">Vert Exag</label>
+                    <span class="value-display" id="vertical-exag-value">1.5</span>
                     <input type="range" id="vertical-exag" min="1" max="5" step="0.1" value="1.5">
                 </div>
                 
                 <div class="param-group">
                     <label for="sea-level">Sea Level (m)</label>
-                    <div class="value-display">
-                        <span id="sea-level-value">0.0</span>
-                    </div>
+                    <span class="value-display" id="sea-level-value">0.0</span>
                     <input type="range" id="sea-level" min="-100" max="100" step="1" value="0">
                 </div>
                 
                 <div class="param-group">
                     <label for="route-width">Route Width (mm)</label>
-                    <div class="value-display">
-                        <span id="route-width-value">1.2</span>
-                    </div>
+                    <span class="value-display" id="route-width-value">1.2</span>
                     <input type="range" id="route-width" min="0.1" max="5" step="0.1" value="1.2">
                 </div>
                 
                 <div class="param-group">
                     <label for="route-height">Route Height (mm)</label>
-                    <div class="value-display">
-                        <span id="route-height-value">1.0</span>
-                    </div>
+                    <span class="value-display" id="route-height-value">1.0</span>
                     <input type="range" id="route-height" min="0.1" max="5" step="0.1" value="1.0">
                 </div>
                 
                 <div class="param-group">
-                    <label for="grid-resolution">Grid Resolution</label>
-                    <div class="value-display">
-                        <span id="grid-resolution-value">700</span>
-                    </div>
+                    <label for="grid-resolution">Grid Res</label>
+                    <span class="value-display" id="grid-resolution-value">700</span>
                     <input type="range" id="grid-resolution" min="100" max="1000" step="50" value="700">
                 </div>
             </div>
@@ -561,6 +508,7 @@
         let scene, camera, renderer, mesh, controls;
         let wireframeMesh = null;
         let isWireframe = false;
+        let processingTimeout = null;
         
         // Initialize Three.js scene
         function initScene() {
@@ -749,10 +697,11 @@
             updateStatus(type, true, file.name);
         }
         
-        function handleFileChange(input, nameEl, type) {
+        function handleFileSelect(input, type) {
             if (input.files.length > 0) {
                 const file = input.files[0];
-                nameEl.textContent = file.name;
+                const textId = type + '-text';
+                document.getElementById(textId).value = file.name;
                 updateStatus(type, true, file.name);
                 
                 // Upload the file
@@ -785,23 +734,35 @@
         }
         
         function checkFilesAndProcess() {
-            // This would check if both files are uploaded and trigger processing
-            // For now, we'll just update the UI
-            const gpxStatus = document.getElementById('status-gpx');
-            const demStatus = document.getElementById('status-dem');
+            // Check if both files are uploaded
+            const gpxText = document.getElementById('gpx-text').value;
+            const demText = document.getElementById('dem-text').value;
             
-            if (gpxStatus.querySelector('span').textContent !== 'Not loaded' &&
-                demStatus.querySelector('span').textContent !== 'Not loaded') {
+            if (gpxText && gpxText !== 'No GPX file selected' &&
+                demText && demText !== 'No DEM file selected') {
                 updateStatus('processing', true, 'Processing...');
+                updateStatus('mesh', false, 'Generating preview...');
                 
-                // In a real implementation, this would trigger the server to process
-                // For the demo, we'll simulate it
-                setTimeout(() => {
-                    updateStatus('processing', false, 'Ready');
-                    updateStatus('mesh', true, 'Mesh generated');
-                    document.getElementById('export-btn').disabled = false;
-                    document.getElementById('reset-view').disabled = false;
-                }, 2000);
+                // Trigger processing on server
+                fetch('/api/process?low_res=true')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'ok') {
+                        updateStatus('processing', false, 'Ready');
+                        updateStatus('mesh', true, 'Preview generated');
+                        document.getElementById('export-btn').disabled = false;
+                        document.getElementById('reset-view').disabled = false;
+                        
+                        // Start polling for mesh data
+                        pollForMesh();
+                    } else {
+                        updateStatus('processing', false, 'Error: ' + (data.error || 'Unknown'));
+                    }
+                })
+                .catch(error => {
+                    console.error('Process error:', error);
+                    updateStatus('processing', false, 'Error');
+                });
             }
         }
         
@@ -823,36 +784,65 @@
         // Parameter sliders
         function setupSliders() {
             const sliders = [
-                { id: 'max-dimension', valueId: 'max-dimension-value', param: 'max_dimension_mm', factor: 1 },
-                { id: 'margin', valueId: 'margin-value', param: 'margin_km', factor: 1 },
-                { id: 'base', valueId: 'base-value', param: 'base_mm', factor: 1 },
-                { id: 'relief', valueId: 'relief-value', param: 'relief_mm', factor: 1 },
-                { id: 'vertical-exag', valueId: 'vertical-exag-value', param: 'vertical_exaggeration', factor: 1 },
-                { id: 'sea-level', valueId: 'sea-level-value', param: 'sea_level_m', factor: 1 },
-                { id: 'route-width', valueId: 'route-width-value', param: 'route_width_mm', factor: 1 },
-                { id: 'route-height', valueId: 'route-height-value', param: 'route_height_mm', factor: 1 },
-                { id: 'grid-resolution', valueId: 'grid-resolution-value', param: 'max_grid', factor: 1 }
+                { id: 'max-dimension', valueId: 'max-dimension-value', param: 'max_dimension_mm', factor: 1, decimals: 0 },
+                { id: 'margin', valueId: 'margin-value', param: 'margin_km', factor: 1, decimals: 1 },
+                { id: 'base', valueId: 'base-value', param: 'base_mm', factor: 1, decimals: 1 },
+                { id: 'relief', valueId: 'relief-value', param: 'relief_mm', factor: 1, decimals: 0 },
+                { id: 'vertical-exag', valueId: 'vertical-exag-value', param: 'vertical_exaggeration', factor: 1, decimals: 1 },
+                { id: 'sea-level', valueId: 'sea-level-value', param: 'sea_level_m', factor: 1, decimals: 0 },
+                { id: 'route-width', valueId: 'route-width-value', param: 'route_width_mm', factor: 1, decimals: 1 },
+                { id: 'route-height', valueId: 'route-height-value', param: 'route_height_mm', factor: 1, decimals: 1 },
+                { id: 'grid-resolution', valueId: 'grid-resolution-value', param: 'max_grid', factor: 1, decimals: 0 }
             ];
             
-            sliders.forEach(({ id, valueId, param, factor }) => {
+            sliders.forEach(({ id, valueId, param, factor, decimals }) => {
                 const slider = document.getElementById(id);
                 const valueDisplay = document.getElementById(valueId);
                 
+                // Set initial value
+                valueDisplay.textContent = parseFloat(slider.value).toFixed(decimals);
+                
                 slider.addEventListener('input', () => {
                     const value = parseFloat(slider.value) * factor;
-                    valueDisplay.textContent = value.toFixed(value % 1 === 0 ? 0 : 1);
+                    valueDisplay.textContent = value.toFixed(decimals);
                     
-                    // Send update to server
-                    updateParam(param, value);
+                    // Debounce updates
+                    clearTimeout(processingTimeout);
+                    processingTimeout = setTimeout(() => {
+                        updateParam(param, value);
+                    }, 300);
                 });
             });
         }
         
         function updateParam(param, value) {
+            // Update the parameter on server
             fetch(`/api/update_params?${param}=${value}`)
             .then(response => response.json())
             .then(data => {
                 console.log('Parameter updated:', param, value);
+                
+                // Trigger reprocessing for preview
+                const gpxText = document.getElementById('gpx-text').value;
+                const demText = document.getElementById('dem-text').value;
+                
+                if (gpxText && gpxText !== 'No GPX file selected' &&
+                    demText && demText !== 'No DEM file selected') {
+                    updateStatus('processing', true, 'Updating preview...');
+                    
+                    fetch('/api/process?low_res=true')
+                    .then(response => response.json())
+                    .then(data => {
+                        updateStatus('processing', false, 'Ready');
+                        if (data.status === 'ok') {
+                            // Mesh will be polled automatically
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Update error:', error);
+                        updateStatus('processing', false, 'Error');
+                    });
+                }
             })
             .catch(error => {
                 console.error('Parameter update error:', error);
@@ -881,25 +871,27 @@
         
         // Poll for mesh updates
         function pollForMesh() {
-            fetch('/api/mesh')
-            .then(response => response.json())
-            .then(data => {
-                if (data.vertices && data.faces) {
-                    updateMesh(data.vertices, data.faces);
-                    updateStatus('mesh', true, 'Mesh generated');
-                    document.getElementById('export-btn').disabled = false;
-                    document.getElementById('reset-view').disabled = false;
-                }
-            })
-            .catch(error => {
-                console.error('Mesh poll error:', error);
-            });
+            if (document.getElementById('gpx-text').value && document.getElementById('dem-text').value) {
+                fetch('/api/mesh')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.vertices && data.faces) {
+                        updateMesh(data.vertices, data.faces);
+                        updateStatus('mesh', true, 'Preview updated');
+                        document.getElementById('export-btn').disabled = false;
+                        document.getElementById('reset-view').disabled = false;
+                    }
+                })
+                .catch(error => {
+                    console.error('Mesh poll error:', error);
+                });
+            }
             
-            setTimeout(pollForMesh, 1000);
+            setTimeout(pollForMesh, 500);
         }
         
-        // Start polling after a short delay
-        setTimeout(pollForMesh, 2000);
+        // Start polling
+        pollForMesh();
     </script>
 </body>
 </html>

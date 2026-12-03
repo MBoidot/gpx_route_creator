@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200">
+  <defs>
+    <linearGradient id="mountainGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#2a2a3e;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#1a1a2e;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Background -->
+  <rect width="800" height="200" fill="url(#mountainGrad)"/>
+  
+  <!-- Mountain silhouette -->
+  <path d="M0,200 L0,120 L80,100 L160,80 L240,60 L320,40 L400,20 L480,40 L560,60 L640,80 L720,100 L800,120 L800,200 Z" 
+        fill="#e94560" opacity="0.8"/>
+  
+  <!-- Route line -->
+  <path d="M100,140 Q200,130 300,135 Q400,140 500,130 Q600,125 700,135"
+        stroke="#4ade80" stroke-width="3" fill="none" stroke-linecap="round"/>
+  
+  <!-- Title -->
+  <text x="400" y="100" text-anchor="middle" fill="#ffffff" font-family="Poppins, Arial, sans-serif" 
+        font-size="24" font-weight="600">GPX Route Creator</text>
+  <text x="400" y="125" text-anchor="middle" fill="#a0a0a0" font-family="Poppins, Arial, sans-serif" 
+        font-size="12">3D Relief Generator</text>
+</svg>

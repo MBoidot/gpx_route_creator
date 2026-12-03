@@ -285,13 +285,38 @@ class RequestHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps({'status': 'ok', 'params': app_state.params}).encode())
             
-            # Trigger reprocessing if we have files
+             # Trigger reprocessing if we have files
             if app_state.gpx_path and app_state.dem_path:
                 # Start processing in background
                 def process_in_background():
                     time.sleep(0.1)  # Small delay
                     process_gpx_dem(app_state.gpx_path, app_state.dem_path, app_state.params, for_display=True)
                 threading.Thread(target=process_in_background, daemon=True).start()
+            return
+        elif self.path == '/api/process':
+            # Process files with current parameters
+            from urllib.parse import parse_qs, urlparse
+            parsed = urlparse(self.path)
+            params = parse_qs(parsed.query)
+            low_res = params.get('low_res', ['false'])[0] == 'true'
+            
+            if app_state.gpx_path and app_state.dem_path:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                
+                # Start processing in background
+                def process_in_background():
+                    time.sleep(0.1)
+                    process_gpx_dem(app_state.gpx_path, app_state.dem_path, app_state.params, for_display=low_res)
+                threading.Thread(target=process_in_background, daemon=True).start()
+                
+                self.wfile.write(json.dumps({'status': 'ok', 'message': 'Processing started'}).encode())
+            else:
+                self.send_response(400)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(json.dumps({'status': 'error', 'error': 'No files uploaded'}).encode())
             return
         elif self.path.startswith('/api/upload'):
             # Handle file uploads
