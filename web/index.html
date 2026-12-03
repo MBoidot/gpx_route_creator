@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GPX Route Creator - 3D Relief Generator</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: #1a1a2e;
+            color: #e0e0e0;
+            min-height: 100vh;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #16213e 0%, #0f3460 100%);
+            padding: 20px;
+            border-bottom: 2px solid #0f3460;
+        }
+        
+        .header h1 {
+            color: #e94560;
+            font-size: 24px;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            color: #a0a0a0;
+            font-size: 14px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        .file-upload-section {
+            background: #16213e;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid #0f3460;
+        }
+        
+        .file-upload-section h2 {
+            color: #e94560;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+        
+        .file-upload-box {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        
+        .file-box {
+            flex: 1;
+            min-width: 300px;
+            border: 2px dashed #0f3460;
+            border-radius: 8px;
+            padding: 30px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: #1a1a2e;
+        }
+        
+        .file-box:hover {
+            border-color: #e94560;
+            background: #16213e;
+        }
+        
+        .file-box.drag-over {
+            border-color: #e94560;
+            background: #16213e;
+        }
+        
+        .file-box input[type="file"] {
+            display: none;
+        }
+        
+        .file-box label {
+            cursor: pointer;
+            display: block;
+        }
+        
+        .file-box i {
+            font-size: 48px;
+            color: #0f3460;
+            margin-bottom: 15px;
+        }
+        
+        .file-box p {
+            color: #a0a0a0;
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
+        
+        .file-box .file-name {
+            color: #4ade80;
+            font-size: 12px;
+            word-break: break-all;
+            margin-top: 10px;
+            padding: 8px;
+            background: #0f3460;
+            border-radius: 4px;
+        }
+        
+        .parameters-section {
+            background: #16213e;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid #0f3460;
+        }
+        
+        .parameters-section h2 {
+            color: #e94560;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+        
+        .params-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+        
+        .param-group {
+            background: #1a1a2e;
+            border-radius: 8px;
+            padding: 15px;
+            border: 1px solid #0f3460;
+        }
+        
+        .param-group label {
+            display: block;
+            color: #e0e0e0;
+            font-size: 12px;
+            margin-bottom: 8px;
+            font-weight: 500;
+        }
+        
+        .param-group .value-display {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        
+        .param-group .value-display span {
+            color: #4ade80;
+            font-size: 14px;
+            font-weight: bold;
+        }
+        
+        .param-group input[type="range"] {
+            width: 100%;
+            height: 6px;
+            border-radius: 3px;
+            background: #0f3460;
+            outline: none;
+            -webkit-appearance: none;
+        }
+        
+        .param-group input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #e94560;
+            cursor: pointer;
+        }
+        
+        .param-group input[type="range"]::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #e94560;
+            cursor: pointer;
+            border: none;
+        }
+        
+        .visualization-section {
+            background: #16213e;
+            border-radius: 10px;
+            padding: 20px;
+            border: 1px solid #0f3460;
+            margin-bottom: 20px;
+        }
+        
+        .visualization-section h2 {
+            color: #e94560;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+        
+        .canvas-container {
+            width: 100%;
+            height: 500px;
+            background: #0a0a14;
+            border-radius: 8px;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        #model-canvas {
+            width: 100%;
+            height: 100%;
+        }
+        
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+            flex-wrap: wrap;
+        }
+        
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .btn-primary {
+            background: #e94560;
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: #c73652;
+        }
+        
+        .btn-secondary {
+            background: #0f3460;
+            color: #e0e0e0;
+        }
+        
+        .btn-secondary:hover {
+            background: #1a2e4a;
+        }
+        
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        .status-bar {
+            background: #16213e;
+            border-radius: 10px;
+            padding: 15px 20px;
+            border: 1px solid #0f3460;
+            margin-bottom: 20px;
+        }
+        
+        .status-bar h3 {
+            color: #e94560;
+            margin-bottom: 10px;
+            font-size: 14px;
+        }
+        
+        .status-items {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            font-size: 12px;
+        }
+        
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .status-item i {
+            color: #4ade80;
+        }
+        
+        .status-item.error i {
+            color: #e94560;
+        }
+        
+        .loading-spinner {
+            width: 16px;
+            height: 16px;
+            border: 2px solid #0f3460;
+            border-top: 2px solid #e94560;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .export-section {
+            background: #16213e;
+            border-radius: 10px;
+            padding: 20px;
+            border: 1px solid #0f3460;
+            margin-bottom: 20px;
+        }
+        
+        .export-section h2 {
+            color: #e94560;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+        
+        .export-options {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+        
+        .radio-group {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+        
+        .radio-option {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+        }
+        
+        .radio-option input[type="radio"] {
+            accent-color: #e94560;
+        }
+        
+        .radio-option label {
+            color: #e0e0e0;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        
+        .download-link {
+            color: #4ade80;
+            text-decoration: none;
+            font-size: 14px;
+            word-break: break-all;
+        }
+        
+        .download-link:hover {
+            text-decoration: underline;
+        }
+        
+        @media (max-width: 768px) {
+            .container {
+                padding: 10px;
+            }
+            
+            .params-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .file-upload-box {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🗺️ GPX Route Creator</h1>
+        <p>Convert GPX tracks to 3D printable relief models with interactive visualization</p>
+    </div>
+    
+    <div class="container">
+        <!-- File Upload Section -->
+        <div class="file-upload-section">
+            <h2>📁 Input Files</h2>
+            <div class="file-upload-box">
+                <div class="file-box" id="gpx-box">
+                    <label for="gpx-upload">
+                        <div style="font-size: 48px; color: #0f3460; margin-bottom: 15px;">📍</div>
+                        <p><strong>GPX File</strong></p>
+                        <p>Drag & drop or click to upload</p>
+                        <div class="file-name" id="gpx-name">No file selected</div>
+                    </label>
+                    <input type="file" id="gpx-upload" accept=".gpx">
+                </div>
+                
+                <div class="file-box" id="dem-box">
+                    <label for="dem-upload">
+                        <div style="font-size: 48px; color: #0f3460; margin-bottom: 15px;">🗻</div>
+                        <p><strong>DEM File (GeoTIFF)</strong></p>
+                        <p>Drag & drop or click to upload</p>
+                        <div class="file-name" id="dem-name">No file selected</div>
+                    </label>
+                    <input type="file" id="dem-upload" accept=".tif,.tiff">
+                </div>
+            </div>
+        </div>
+        
+        <!-- Parameters Section -->
+        <div class="parameters-section">
+            <h2>⚙️ Parameters</h2>
+            <div class="params-grid">
+                <div class="param-group">
+                    <label for="max-dimension">Max Dimension (mm)</label>
+                    <div class="value-display">
+                        <span id="max-dimension-value">300.0</span>
+                    </div>
+                    <input type="range" id="max-dimension" min="50" max="1000" step="10" value="300">
+                </div>
+                
+                <div class="param-group">
+                    <label for="margin">Margin (km)</label>
+                    <div class="value-display">
+                        <span id="margin-value">10.0</span>
+                    </div>
+                    <input type="range" id="margin" min="0" max="50" step="1" value="10">
+                </div>
+                
+                <div class="param-group">
+                    <label for="base">Base Thickness (mm)</label>
+                    <div class="value-display">
+                        <span id="base-value">4.0</span>
+                    </div>
+                    <input type="range" id="base" min="1" max="20" step="0.5" value="4">
+                </div>
+                
+                <div class="param-group">
+                    <label for="relief">Relief (mm)</label>
+                    <div class="value-display">
+                        <span id="relief-value">12.0</span>
+                    </div>
+                    <input type="range" id="relief" min="1" max="50" step="1" value="12">
+                </div>
+                
+                <div class="param-group">
+                    <label for="vertical-exag">Vertical Exaggeration</label>
+                    <div class="value-display">
+                        <span id="vertical-exag-value">1.5</span>
+                    </div>
+                    <input type="range" id="vertical-exag" min="1" max="5" step="0.1" value="1.5">
+                </div>
+                
+                <div class="param-group">
+                    <label for="sea-level">Sea Level (m)</label>
+                    <div class="value-display">
+                        <span id="sea-level-value">0.0</span>
+                    </div>
+                    <input type="range" id="sea-level" min="-100" max="100" step="1" value="0">
+                </div>
+                
+                <div class="param-group">
+                    <label for="route-width">Route Width (mm)</label>
+                    <div class="value-display">
+                        <span id="route-width-value">1.2</span>
+                    </div>
+                    <input type="range" id="route-width" min="0.1" max="5" step="0.1" value="1.2">
+                </div>
+                
+                <div class="param-group">
+                    <label for="route-height">Route Height (mm)</label>
+                    <div class="value-display">
+                        <span id="route-height-value">1.0</span>
+                    </div>
+                    <input type="range" id="route-height" min="0.1" max="5" step="0.1" value="1.0">
+                </div>
+                
+                <div class="param-group">
+                    <label for="grid-resolution">Grid Resolution</label>
+                    <div class="value-display">
+                        <span id="grid-resolution-value">700</span>
+                    </div>
+                    <input type="range" id="grid-resolution" min="100" max="1000" step="50" value="700">
+                </div>
+            </div>
+        </div>
+        
+        <!-- Visualization Section -->
+        <div class="visualization-section">
+            <h2>🎨 3D Visualization</h2>
+            <div class="canvas-container">
+                <canvas id="model-canvas"></canvas>
+            </div>
+            <div class="controls">
+                <button class="btn btn-secondary" id="reset-view" disabled>
+                    <span>🔄 Reset View</span>
+                </button>
+                <button class="btn btn-secondary" id="toggle-wireframe">
+                    <span>🔗 Wireframe</span>
+                </button>
+            </div>
+        </div>
+        
+        <!-- Export Section -->
+        <div class="export-section">
+            <h2>💾 Export</h2>
+            <div class="export-options">
+                <div class="radio-group">
+                    <div class="radio-option">
+                        <input type="radio" id="export-low" name="export-res" value="low" checked>
+                        <label for="export-low">Low Res (Fast)</label>
+                    </div>
+                    <div class="radio-option">
+                        <input type="radio" id="export-high" name="export-res" value="high">
+                        <label for="export-high">High Res (Quality)</label>
+                    </div>
+                </div>
+            </div>
+            <button class="btn btn-primary" id="export-btn" disabled>
+                <span>📥 Export STL</span>
+            </button>
+            <div id="download-link-container" style="margin-top: 15px;"></div>
+        </div>
+        
+        <!-- Status Bar -->
+        <div class="status-bar">
+            <h3>📊 Status</h3>
+            <div class="status-items">
+                <div class="status-item" id="status-gpx">
+                    <i>❌</i>
+                    <span>GPX: Not loaded</span>
+                </div>
+                <div class="status-item" id="status-dem">
+                    <i>❌</i>
+                    <span>DEM: Not loaded</span>
+                </div>
+                <div class="status-item" id="status-processing">
+                    <i>✓</i>
+                    <span>Ready</span>
+                </div>
+                <div class="status-item" id="status-mesh">
+                    <i>❌</i>
+                    <span>Mesh: Not generated</span>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Three.js Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <script>
+        // Global state
+        let scene, camera, renderer, mesh, controls;
+        let wireframeMesh = null;
+        let isWireframe = false;
+        
+        // Initialize Three.js scene
+        function initScene() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0a14);
+            
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+            scene.add(ambientLight);
+            
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(1, 1, 1);
+            scene.add(directionalLight);
+            
+            const directionalLight2 = new THREE.DirectionalLight(0xffffff, 0.3);
+            directionalLight2.position.set(-1, -1, -1);
+            scene.add(directionalLight2);
+            
+            // Camera
+            const container = document.getElementById('model-canvas').parentElement;
+            camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
+            camera.position.set(0, 0, 5);
+            
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, canvas: document.getElementById('model-canvas') });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            
+            // Controls
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            
+            // Handle resize
+            window.addEventListener('resize', () => {
+                camera.aspect = container.clientWidth / container.clientHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(container.clientWidth, container.clientHeight);
+            });
+            
+            // Animation loop
+            function animate() {
+                requestAnimationFrame(animate);
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+        
+        // Update mesh in scene
+        function updateMesh(vertices, faces) {
+            // Remove old mesh
+            if (mesh) {
+                scene.remove(mesh);
+                if (wireframeMesh) {
+                    scene.remove(wireframeMesh);
+                }
+            }
+            
+            if (!vertices || vertices.length === 0) {
+                mesh = null;
+                wireframeMesh = null;
+                return;
+            }
+            
+            // Create geometry
+            const geometry = new THREE.BufferGeometry();
+            const verticesArray = new Float32Array(vertices.flat());
+            geometry.setAttribute('position', new THREE.BufferAttribute(verticesArray, 3));
+            
+            // Create faces
+            const facesArray = new Uint16Array(faces.flat());
+            geometry.setIndex(facesArray);
+            
+            // Compute vertex normals for proper lighting
+            geometry.computeVertexNormals();
+            
+            // Create material
+            const material = new THREE.MeshStandardMaterial({
+                color: 0x4ade80,
+                side: THREE.DoubleSide,
+                flatShading: false
+            });
+            
+            // Create mesh
+            mesh = new THREE.Mesh(geometry, material);
+            scene.add(mesh);
+            
+            // Create wireframe
+            const wireframeMaterial = new THREE.MeshBasicMaterial({
+                color: 0x0f3460,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.3
+            });
+            wireframeMesh = new THREE.Mesh(geometry, wireframeMaterial);
+            if (isWireframe) {
+                scene.add(wireframeMesh);
+            }
+            
+            // Center and scale mesh
+            geometry.computeBoundingSphere();
+            const center = geometry.boundingSphere.center;
+            mesh.position.set(-center.x, -center.y, -center.z);
+            wireframeMesh.position.set(-center.x, -center.y, -center.z);
+            
+            // Fit camera to mesh
+            const size = geometry.boundingSphere.radius * 1.5;
+            camera.position.set(size, size, size);
+            controls.target.set(0, 0, 0);
+            controls.update();
+        }
+        
+        // Toggle wireframe
+        document.getElementById('toggle-wireframe').addEventListener('click', () => {
+            isWireframe = !isWireframe;
+            if (wireframeMesh) {
+                if (isWireframe) {
+                    scene.add(wireframeMesh);
+                } else {
+                    scene.remove(wireframeMesh);
+                }
+            }
+        });
+        
+        // Reset view
+        document.getElementById('reset-view').addEventListener('click', () => {
+            if (mesh && mesh.geometry.boundingSphere) {
+                const size = mesh.geometry.boundingSphere.radius * 1.5;
+                camera.position.set(size, size, size);
+                controls.target.set(0, 0, 0);
+                controls.update();
+            }
+        });
+        
+        // File upload handlers
+        function setupFileUploads() {
+            const gpxUpload = document.getElementById('gpx-upload');
+            const demUpload = document.getElementById('dem-upload');
+            const gpxBox = document.getElementById('gpx-box');
+            const demBox = document.getElementById('dem-box');
+            const gpxName = document.getElementById('gpx-name');
+            const demName = document.getElementById('dem-name');
+            
+            // Drag and drop
+            [gpxBox, demBox].forEach(box => {
+                box.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    box.classList.add('drag-over');
+                });
+                
+                box.addEventListener('dragleave', () => {
+                    box.classList.remove('drag-over');
+                });
+                
+                box.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    box.classList.remove('drag-over');
+                    
+                    const files = e.dataTransfer.files;
+                    if (files.length > 0) {
+                        const file = files[0];
+                        const inputId = box.id.replace('-box', '-upload');
+                        const input = document.getElementById(inputId);
+                        const nameId = box.id.replace('-box', '-name');
+                        const nameEl = document.getElementById(nameId);
+                        
+                        if (inputId === 'gpx-upload' && file.name.endsWith('.gpx')) {
+                            handleFileUpload(file, input, nameEl, 'gpx');
+                        } else if (inputId === 'dem-upload' && (file.name.endsWith('.tif') || file.name.endsWith('.tiff'))) {
+                            handleFileUpload(file, input, nameEl, 'dem');
+                        }
+                    }
+                });
+            });
+            
+            // Click to upload
+            gpxUpload.addEventListener('change', () => handleFileChange(gpxUpload, gpxName, 'gpx'));
+            demUpload.addEventListener('change', () => handleFileChange(demUpload, demName, 'dem'));
+        }
+        
+        function handleFileUpload(file, input, nameEl, type) {
+            // For now, just update the display
+            // Actual upload will be handled by the form
+            nameEl.textContent = file.name;
+            updateStatus(type, true, file.name);
+        }
+        
+        function handleFileChange(input, nameEl, type) {
+            if (input.files.length > 0) {
+                const file = input.files[0];
+                nameEl.textContent = file.name;
+                updateStatus(type, true, file.name);
+                
+                // Upload the file
+                uploadFile(file, type);
+            }
+        }
+        
+        function uploadFile(file, type) {
+            const formData = new FormData();
+            formData.append(type, file);
+            
+            fetch(`/api/upload?type=${type}`, {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'ok') {
+                    console.log(`${type.toUpperCase()} uploaded:`, data.file);
+                    updateStatus(type, true, file.name);
+                    
+                    // Check if both files are uploaded
+                    checkFilesAndProcess();
+                }
+            })
+            .catch(error => {
+                console.error('Upload error:', error);
+                updateStatus(type, false, 'Upload failed');
+            });
+        }
+        
+        function checkFilesAndProcess() {
+            // This would check if both files are uploaded and trigger processing
+            // For now, we'll just update the UI
+            const gpxStatus = document.getElementById('status-gpx');
+            const demStatus = document.getElementById('status-dem');
+            
+            if (gpxStatus.querySelector('span').textContent !== 'Not loaded' &&
+                demStatus.querySelector('span').textContent !== 'Not loaded') {
+                updateStatus('processing', true, 'Processing...');
+                
+                // In a real implementation, this would trigger the server to process
+                // For the demo, we'll simulate it
+                setTimeout(() => {
+                    updateStatus('processing', false, 'Ready');
+                    updateStatus('mesh', true, 'Mesh generated');
+                    document.getElementById('export-btn').disabled = false;
+                    document.getElementById('reset-view').disabled = false;
+                }, 2000);
+            }
+        }
+        
+        function updateStatus(type, success, message) {
+            const statusEl = document.getElementById(`status-${type}`);
+            const icon = statusEl.querySelector('i');
+            const span = statusEl.querySelector('span');
+            
+            if (success) {
+                icon.innerHTML = '✓';
+                icon.style.color = '#4ade80';
+            } else {
+                icon.innerHTML = '❌';
+                icon.style.color = '#e94560';
+            }
+            span.textContent = `${type.charAt(0).toUpperCase() + type.slice(1)}: ${message}`;
+        }
+        
+        // Parameter sliders
+        function setupSliders() {
+            const sliders = [
+                { id: 'max-dimension', valueId: 'max-dimension-value', param: 'max_dimension_mm', factor: 1 },
+                { id: 'margin', valueId: 'margin-value', param: 'margin_km', factor: 1 },
+                { id: 'base', valueId: 'base-value', param: 'base_mm', factor: 1 },
+                { id: 'relief', valueId: 'relief-value', param: 'relief_mm', factor: 1 },
+                { id: 'vertical-exag', valueId: 'vertical-exag-value', param: 'vertical_exaggeration', factor: 1 },
+                { id: 'sea-level', valueId: 'sea-level-value', param: 'sea_level_m', factor: 1 },
+                { id: 'route-width', valueId: 'route-width-value', param: 'route_width_mm', factor: 1 },
+                { id: 'route-height', valueId: 'route-height-value', param: 'route_height_mm', factor: 1 },
+                { id: 'grid-resolution', valueId: 'grid-resolution-value', param: 'max_grid', factor: 1 }
+            ];
+            
+            sliders.forEach(({ id, valueId, param, factor }) => {
+                const slider = document.getElementById(id);
+                const valueDisplay = document.getElementById(valueId);
+                
+                slider.addEventListener('input', () => {
+                    const value = parseFloat(slider.value) * factor;
+                    valueDisplay.textContent = value.toFixed(value % 1 === 0 ? 0 : 1);
+                    
+                    // Send update to server
+                    updateParam(param, value);
+                });
+            });
+        }
+        
+        function updateParam(param, value) {
+            fetch(`/api/update_params?${param}=${value}`)
+            .then(response => response.json())
+            .then(data => {
+                console.log('Parameter updated:', param, value);
+            })
+            .catch(error => {
+                console.error('Parameter update error:', error);
+            });
+        }
+        
+        // Export button
+        document.getElementById('export-btn').addEventListener('click', () => {
+            const resolution = document.querySelector('input[name="export-res"]:checked').value;
+            
+            // In a real implementation, this would trigger high-res export
+            // For now, just show a message
+            const container = document.getElementById('download-link-container');
+            container.innerHTML = '<span style="color: #4ade80;">Exporting with ' + 
+                (resolution === 'high' ? 'High' : 'Low') + ' resolution...</span>';
+            
+            setTimeout(() => {
+                container.innerHTML = '<a href="/stl_exports/output.stl" class="download-link" download>📥 Download STL File</a>';
+            }, 1500);
+        });
+        
+        // Initialize everything
+        initScene();
+        setupFileUploads();
+        setupSliders();
+        
+        // Poll for mesh updates
+        function pollForMesh() {
+            fetch('/api/mesh')
+            .then(response => response.json())
+            .then(data => {
+                if (data.vertices && data.faces) {
+                    updateMesh(data.vertices, data.faces);
+                    updateStatus('mesh', true, 'Mesh generated');
+                    document.getElementById('export-btn').disabled = false;
+                    document.getElementById('reset-view').disabled = false;
+                }
+            })
+            .catch(error => {
+                console.error('Mesh poll error:', error);
+            });
+            
+            setTimeout(pollForMesh, 1000);
+        }
+        
+        // Start polling after a short delay
+        setTimeout(pollForMesh, 2000);
+    </script>
+</body>
+</html>
