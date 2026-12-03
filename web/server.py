@@ -350,8 +350,13 @@ class RequestHandler(SimpleHTTPRequestHandler):
 
 
 def run_server(port=8000):
+    # Change to web directory to serve files from there
+    original_dir = os.getcwd()
+    web_dir = os.path.dirname(os.path.abspath(__file__))
+    os.chdir(web_dir)
+    
     os.makedirs('uploads', exist_ok=True)
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    os.makedirs(os.path.join('..', OUTPUT_DIR), exist_ok=True)
     
     handler = RequestHandler
     handler.app_state = app_state
@@ -363,6 +368,8 @@ def run_server(port=8000):
             httpd.serve_forever()
         except KeyboardInterrupt:
             print("\nServer stopped")
+        finally:
+            os.chdir(original_dir)
 
 
 if __name__ == "__main__":

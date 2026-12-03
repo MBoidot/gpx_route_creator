@@ -1,8 +1,0 @@
-Flask==2.3.2
-Werkzeug==2.3.7
-numpy
-rasterio
-pyproj
-shapely
-scipy
-trimesh
