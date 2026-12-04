@@ -38,6 +38,9 @@ ENV/
 .DS_Store
 Thumbs.db
 
+# Documentation
+claude.md
+
 # Output files
 stl_exports/
 GeoTiff/

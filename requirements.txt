@@ -1,0 +1,12 @@
+# Core dependencies for GPX to 3D Relief STL Converter
+# Includes both main application and web interface requirements
+
+gpxpy
+numpy
+rasterio
+pyproj
+shapely
+scipy
+trimesh
+matplotlib
+pyvista

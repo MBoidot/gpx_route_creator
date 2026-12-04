@@ -1,9 +1,0 @@
-gpxpy
-numpy
-rasterio
-pyproj
-shapely
-scipy
-trimesh
-matplotlib
-pyvista

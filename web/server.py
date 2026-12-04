@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""
+Web Server for GPX to 3D Relief STL Converter
+- Local web server with interactive GUI
+- Low-resolution 3D preview rebuilt in the background on every parameter change
+- Full-resolution STL export on demand
+"""
+
+import os
+import sys
+import json
+import threading
+import traceback
+from functools import partial
+from pathlib import Path
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs, quote
+
+WEB_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = WEB_DIR.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from parameter import (
+    MAX_DIMENSION_MM,
+    BASE_MM,
+    MARGIN_KM,
+    RELIEF_MM,
+    VERTICAL_EXAGGERATION,
+    SEA_LEVEL_M,
+    ROUTE_WIDTH_MM,
+    ROUTE_HEIGHT_MM,
+    ROUTE_SAMPLE_STEP_M,
+    MAX_GRID,
+    OUTPUT_DIR,
+)
+
+UPLOAD_DIR = WEB_DIR / 'uploads'
+EXPORT_DIR = PROJECT_ROOT / OUTPUT_DIR
+PREVIEW_GRID = 150  # cells along the longest side; compute_grid_dimensions enforces >= 100
+
+# Changing these does not alter the preview, so they don't trigger a rebuild
+EXPORT_ONLY_PARAMS = {'max_grid'}
+
+
+class AppState:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.gpx_path = None
+        self.dem_path = None
+        self.params = {
+            'max_dimension_mm': MAX_DIMENSION_MM,
+            'base_mm': BASE_MM,
+            'margin_km': MARGIN_KM,
+            'relief_mm': RELIEF_MM,
+            'vertical_exaggeration': VERTICAL_EXAGGERATION,
+            'sea_level_m': SEA_LEVEL_M,
+            'route_width_mm': ROUTE_WIDTH_MM,
+            'route_height_mm': ROUTE_HEIGHT_MM,
+            'route_sample_step_m': ROUTE_SAMPLE_STEP_M,
+            'max_grid': MAX_GRID,
+        }
+        self.preview_pending = False
+        self.preview_running = False
+        self.preview_json = None
+        self.preview_info = None
+        self.mesh_version = 0
+        self.last_error = None
+        self.export = {'state': 'idle'}
+
+
+app_state = AppState()
+_reprojected_dems = {}
+
+
+def _metric_dem(dem_path, lonlat):
+    """Return (path, crs) of a DEM in a metric CRS, reprojecting geographic DEMs once per file."""
+    import rasterio
+    from pyproj import CRS
+    from modules.geometry import local_metric_crs
+    from modules.topography import reproject_dem_to_crs
+
+    with rasterio.open(dem_path) as src:
+        dem_crs = src.crs
+    if not CRS(dem_crs).is_geographic:
+        return dem_path, dem_crs
+
+    target_crs = local_metric_crs(lonlat[:, 0], lonlat[:, 1])
+    key = (str(dem_path), os.path.getmtime(dem_path), target_crs.to_string())
+    if key not in _reprojected_dems:
+        out = reproject_dem_to_crs(dem_path, target_crs)
+        if out is None:
+            raise ValueError("Failed to reproject DEM")
+        _reprojected_dems[key] = out
+    return _reprojected_dems[key], target_crs
+
+
+def build_model(gpx_path, dem_path, params, max_grid):
+    """Build terrain and route meshes. Returns (terrain_mesh, route_mesh_or_None, width_mm, height_mm)."""
+    import numpy as np
+    import rasterio
+    from pyproj import CRS, Transformer
+
+    from modules.gpx_importer import load_gpx, project_track, resample_line
+    from modules.geometry import compute_bounds, compute_grid_dimensions
+    from modules.topography import read_dem_reprojected
+    from modules.mesh_builder import make_mesh, build_route_mesh
+
+    lonlat = load_gpx(gpx_path)
+
+    with rasterio.open(dem_path) as src:
+        dem_crs = src.crs
+        dem_bounds = src.bounds
+
+    # DEM must cover the track plus margin
+    margin_deg = params['margin_km'] / 111.0
+    gpx_min_lon, gpx_min_lat = lonlat.min(axis=0) - margin_deg
+    gpx_max_lon, gpx_max_lat = lonlat.max(axis=0) + margin_deg
+
+    if not CRS(dem_crs).is_geographic:
+        transformer = Transformer.from_crs(dem_crs, "EPSG:4326", always_xy=True)
+        dem_min_lon, dem_min_lat = transformer.transform(dem_bounds.left, dem_bounds.bottom)
+        dem_max_lon, dem_max_lat = transformer.transform(dem_bounds.right, dem_bounds.top)
+    else:
+        dem_min_lon, dem_min_lat = dem_bounds.left, dem_bounds.bottom
+        dem_max_lon, dem_max_lat = dem_bounds.right, dem_bounds.top
+
+    if (gpx_min_lon < dem_min_lon or gpx_max_lon > dem_max_lon or
+            gpx_min_lat < dem_min_lat or gpx_max_lat > dem_max_lat):
+        raise ValueError("DEM does not cover the GPX track area with the specified margin")
+
+    dem_path, target_crs = _metric_dem(dem_path, lonlat)
+
+    with rasterio.open(dem_path) as src:
+        b = src.bounds
+        dem_width_m = b.right - b.left
+        dem_height_m = b.top - b.bottom
+    dem_aspect = dem_width_m / dem_height_m
+
+    max_dim = params['max_dimension_mm']
+    if dem_aspect >= 1:
+        width_mm, height_mm = max_dim, max_dim / dem_aspect
+    else:
+        width_mm, height_mm = max_dim * dem_aspect, max_dim
+
+    xy = project_track(lonlat, target_crs)
+    bounds = compute_bounds(xy, params['margin_km'], width_mm / height_mm)
+    if bounds[2] - bounds[0] > dem_width_m or bounds[3] - bounds[1] > dem_height_m:
+        raise ValueError("GPX track with margin exceeds DEM coverage")
+
+    cols, rows = compute_grid_dimensions(bounds, width_mm, height_mm, int(max_grid))
+    dem, _, nodata_mask = read_dem_reprojected(dem_path, target_crs, bounds, cols, rows)
+
+    sea_mask = (dem <= params['sea_level_m']) | nodata_mask
+    land = dem[~sea_mask]
+    if land.size == 0:
+        raise ValueError("No land elevations found")
+
+    zmin = min(float(np.nanmin(land)), params['sea_level_m'])
+    zmax = float(np.nanpercentile(land, 99.7))
+    if zmax <= zmin:
+        zmax = zmin + 1.0
+
+    relief_max = params['relief_mm'] * params['vertical_exaggeration']
+    z = np.clip((dem - zmin) * relief_max / (zmax - zmin), 0, relief_max)
+    z[sea_mask] = 0
+    z += params['base_mm']
+
+    # DEM rows run north->south; mesh y grows northward
+    z = z[::-1, :]
+    sea_mask = sea_mask[::-1, :]
+
+    x_mm = np.linspace(0, width_mm, cols)
+    y_mm = np.linspace(0, height_mm, rows)
+
+    rx = (xy[:, 0] - bounds[0]) / (bounds[2] - bounds[0]) * width_mm
+    ry = (xy[:, 1] - bounds[1]) / (bounds[3] - bounds[1]) * height_mm
+    route_xy_mm = resample_line(
+        np.column_stack([rx, ry]),
+        params['route_sample_step_m'] / ((bounds[2] - bounds[0]) / width_mm)
+    )
+
+    terrain = make_mesh(z, x_mm, y_mm, params['base_mm'], sea_mask, 0.0)
+    terrain.remove_unreferenced_vertices()
+
+    route = None
+    if len(route_xy_mm) >= 2 and params['route_width_mm'] > 0 and params['route_height_mm'] > 0:
+        route = build_route_mesh(route_xy_mm, z, x_mm, y_mm,
+                                 params['route_width_mm'], params['route_height_mm'])
+
+    return terrain, route, width_mm, height_mm
+
+
+def _mesh_arrays(mesh):
+    import numpy as np
+    return {
+        'vertices': np.round(mesh.vertices, 3).ravel().tolist(),
+        'faces': mesh.faces.ravel().tolist(),
+    }
+
+
+def request_preview():
+    """Schedule a preview rebuild; rapid calls are coalesced into one rebuild with the latest params."""
+    with app_state.lock:
+        if not (app_state.gpx_path and app_state.dem_path):
+            return
+        app_state.preview_pending = True
+        if app_state.preview_running:
+            return
+        app_state.preview_running = True
+    threading.Thread(target=_preview_worker, daemon=True).start()
+
+
+def _preview_worker():
+    import time
+    while True:
+        with app_state.lock:
+            if not app_state.preview_pending:
+                app_state.preview_running = False
+                return
+            app_state.preview_pending = False
+            gpx, dem, params = app_state.gpx_path, app_state.dem_path, dict(app_state.params)
+
+        t0 = time.perf_counter()
+        try:
+            terrain, route, width_mm, height_mm = build_model(gpx, dem, params, PREVIEW_GRID)
+            info = {
+                'dimensions': [width_mm, height_mm],
+                'faces': len(terrain.faces) + (len(route.faces) if route is not None else 0),
+                'seconds': round(time.perf_counter() - t0, 2),
+            }
+            payload = json.dumps({
+                'terrain': _mesh_arrays(terrain),
+                'route': _mesh_arrays(route) if route is not None else None,
+                **info,
+            }).encode()
+            with app_state.lock:
+                app_state.mesh_version += 1
+                app_state.preview_json = payload
+                app_state.preview_info = info
+                app_state.last_error = None
+            print(f"Preview #{app_state.mesh_version}: {info['faces']} faces in {info['seconds']}s")
+        except Exception as e:
+            traceback.print_exc()
+            with app_state.lock:
+                app_state.last_error = str(e)
+
+
+def start_export(resolution):
+    with app_state.lock:
+        if app_state.export['state'] == 'running':
+            return False
+        app_state.export = {'state': 'running', 'resolution': resolution}
+        gpx, dem, params = app_state.gpx_path, app_state.dem_path, dict(app_state.params)
+
+    def worker():
+        import trimesh
+        from modules.exporter import export_stl, check_watertight
+        try:
+            grid = PREVIEW_GRID if resolution == 'low' else params['max_grid']
+            terrain, route, _, _ = build_model(gpx, dem, params, grid)
+            mesh = trimesh.util.concatenate([terrain, route]) if route is not None else terrain
+            suffix = '_low' if resolution == 'low' else ''
+            out = EXPORT_DIR / f"{Path(gpx).stem}{suffix}.stl"
+            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+            export_stl(mesh, str(out))
+            watertight, volume = check_watertight(mesh)
+            result = {
+                'state': 'done', 'resolution': resolution, 'file': out.name,
+                'faces': len(mesh.faces), 'watertight': bool(watertight),
+            }
+        except Exception as e:
+            traceback.print_exc()
+            result = {'state': 'error', 'resolution': resolution, 'error': str(e)}
+        with app_state.lock:
+            app_state.export = result
+
+    threading.Thread(target=worker, daemon=True).start()
+    return True
+
+
+class RequestHandler(SimpleHTTPRequestHandler):
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        # Status is polled several times per second; keep the console readable
+        if '/api/status' not in self.path:
+            super().log_message(fmt, *args)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        query = parse_qs(url.query)
+
+        if url.path == '/api/status':
+            with app_state.lock:
+                self._json({
+                    'processing': app_state.preview_running,
+                    'mesh_version': app_state.mesh_version,
+                    'preview': app_state.preview_info,
+                    'error': app_state.last_error,
+                    'gpx': Path(app_state.gpx_path).name if app_state.gpx_path else None,
+                    'dem': Path(app_state.dem_path).name if app_state.dem_path else None,
+                    'params': app_state.params,
+                    'preview_grid': PREVIEW_GRID,
+                    'export': app_state.export,
+                })
+            return
+
+        if url.path == '/api/mesh':
+            with app_state.lock:
+                payload, version = app_state.preview_json, app_state.mesh_version
+            if payload is None:
+                self._json({'version': 0})
+                return
+            body = b'{"version": %d, ' % version + payload[1:]
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if url.path == '/api/update_params':
+            changed = set()
+            with app_state.lock:
+                for key, value in query.items():
+                    if key not in app_state.params:
+                        continue
+                    try:
+                        app_state.params[key] = int(float(value[0])) if key == 'max_grid' else float(value[0])
+                        changed.add(key)
+                    except ValueError:
+                        pass
+                params = dict(app_state.params)
+            if changed - EXPORT_ONLY_PARAMS:
+                request_preview()
+            self._json({'status': 'ok', 'params': params})
+            return
+
+        if url.path == '/api/process':
+            if not (app_state.gpx_path and app_state.dem_path):
+                self._json({'status': 'error', 'error': 'No files uploaded'}, 400)
+                return
+            request_preview()
+            self._json({'status': 'ok'})
+            return
+
+        if url.path == '/api/export':
+            if not (app_state.gpx_path and app_state.dem_path):
+                self._json({'status': 'error', 'error': 'No files uploaded'}, 400)
+                return
+            resolution = query.get('resolution', ['high'])[0]
+            if resolution not in ('low', 'high'):
+                resolution = 'high'
+            started = start_export(resolution)
+            self._json({'status': 'ok' if started else 'busy'}, 202 if started else 409)
+            return
+
+        if url.path == '/api/download':
+            name = Path(query.get('file', [''])[0]).name
+            path = EXPORT_DIR / name
+            if not name.lower().endswith('.stl') or not path.is_file():
+                self._json({'status': 'error', 'error': 'File not found'}, 404)
+                return
+            data = path.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type', 'model/stl')
+            self.send_header('Content-Length', str(len(data)))
+            ascii_name = name.encode('ascii', 'replace').decode().replace('?', '_')
+            self.send_header('Content-Disposition',
+                             f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name)}')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if url.path == '/':
+            self.path = '/index.html'
+        return super().do_GET()
+
+    def end_headers(self):
+        if not self.path.startswith('/api/'):
+            self.send_header('Cache-Control', 'no-cache')
+        super().end_headers()
+
+    def do_POST(self):
+        if not self.path.startswith('/api/upload'):
+            self._json({'status': 'error', 'error': 'Not found'}, 404)
+            return
+
+        import cgi
+        form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={'REQUEST_METHOD': 'POST'})
+        kind = 'gpx' if 'gpx' in form else 'dem' if 'dem' in form else None
+        if kind is None:
+            self._json({'status': 'error', 'error': 'Expected a gpx or dem file field'}, 400)
+            return
+
+        item = form[kind]
+        UPLOAD_DIR.mkdir(exist_ok=True)
+        dest = UPLOAD_DIR / os.path.basename(item.filename)
+        dest.write_bytes(item.value)
+        with app_state.lock:
+            setattr(app_state, f'{kind}_path', str(dest))
+        self._json({'status': 'ok', 'file': dest.name})
+        request_preview()
+
+
+class Server(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second server silently share a port already in use
+    allow_reuse_address = sys.platform != 'win32'
+    daemon_threads = True
+
+
+def _bind(handler, port, attempts=10):
+    for p in range(port, port + attempts):
+        try:
+            return Server(("127.0.0.1", p), handler)
+        except OSError as e:
+            print(f"Port {p} unavailable ({e.strerror or e}), trying {p + 1}...")
+    raise OSError(f"No free port between {port} and {port + attempts - 1}")
+
+
+def run_server(port=8000, open_browser=False):
+    UPLOAD_DIR.mkdir(exist_ok=True)
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+    handler = partial(RequestHandler, directory=str(WEB_DIR))
+    with _bind(handler, port) as httpd:
+        url = f"http://127.0.0.1:{httpd.server_address[1]}"
+        print(f"Serving at {url}")
+        print("Press Ctrl+C to stop")
+        if open_browser:
+            import webbrowser
+            threading.Timer(0.5, webbrowser.open, [url]).start()
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\nServer stopped")
+
+
+if __name__ == "__main__":
+    run_server()
