@@ -47,6 +47,10 @@ GeoTiff/
 *.stl
 *.tif
 *.tiff
+
+# User data: GPX tracks and DEMs stay local and are uploaded through the web UI
+*.gpx
+web/uploads/
 *.png
 *.json
 *.3mf
