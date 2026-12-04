@@ -21,6 +21,7 @@ SMOOTH = 0.6
 ROUTE_WIDTH_MM = 1.2
 ROUTE_HEIGHT_MM = 1.0
 ROUTE_SAMPLE_STEP_M = 80.0
+ROUTE_PROFILE = "round"  # "round": cylinder (diameter = width) | "rect": box (width x height)
 
 # Grid Parameters
 MAX_GRID = 700

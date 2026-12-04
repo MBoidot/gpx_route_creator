@@ -30,9 +30,11 @@ from parameter import (
     ROUTE_WIDTH_MM,
     ROUTE_HEIGHT_MM,
     ROUTE_SAMPLE_STEP_M,
+    ROUTE_PROFILE,
     MAX_GRID,
     OUTPUT_DIR,
 )
+from modules.mesh_builder import ROUTE_PROFILES
 
 UPLOAD_DIR = WEB_DIR / 'uploads'
 EXPORT_DIR = PROJECT_ROOT / OUTPUT_DIR
@@ -57,6 +59,7 @@ class AppState:
             'route_width_mm': ROUTE_WIDTH_MM,
             'route_height_mm': ROUTE_HEIGHT_MM,
             'route_sample_step_m': ROUTE_SAMPLE_STEP_M,
+            'route_profile': ROUTE_PROFILE,
             'max_grid': MAX_GRID,
         }
         self.preview_pending = False
@@ -185,7 +188,8 @@ def build_model(gpx_path, dem_path, params, max_grid):
     route = None
     if len(route_xy_mm) >= 2 and params['route_width_mm'] > 0 and params['route_height_mm'] > 0:
         route = build_route_mesh(route_xy_mm, z, x_mm, y_mm,
-                                 params['route_width_mm'], params['route_height_mm'])
+                                 params['route_width_mm'], params['route_height_mm'],
+                                 params['route_profile'])
 
     return terrain, route, width_mm, height_mm
 
@@ -334,7 +338,14 @@ class RequestHandler(SimpleHTTPRequestHandler):
                     if key not in app_state.params:
                         continue
                     try:
-                        app_state.params[key] = int(float(value[0])) if key == 'max_grid' else float(value[0])
+                        if key == 'route_profile':
+                            if value[0] not in ROUTE_PROFILES:
+                                continue
+                            app_state.params[key] = value[0]
+                        elif key == 'max_grid':
+                            app_state.params[key] = int(float(value[0]))
+                        else:
+                            app_state.params[key] = float(value[0])
                         changed.add(key)
                     except ValueError:
                         pass

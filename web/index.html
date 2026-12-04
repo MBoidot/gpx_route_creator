@@ -120,6 +120,20 @@
         .param-head label { color: #ccc; font-size: 11px; }
         .param-head .value { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
         .param-hint { color: var(--muted); font-size: 10px; margin-top: 3px; }
+        .param.disabled { opacity: 0.4; }
+        .switch { display: flex; border: 1px solid #555; border-radius: 4px; overflow: hidden; }
+        .switch button {
+            flex: 1;
+            padding: 5px 6px;
+            border: none;
+            background: #3a3a3a;
+            color: #bbb;
+            font-size: 11px;
+            cursor: pointer;
+        }
+        .switch button + button { border-left: 1px solid #555; }
+        .switch button:hover:not(.active) { background: #474747; }
+        .switch button.active { background: var(--accent); color: #fff; font-weight: 600; }
         input[type="range"] {
             width: 100%;
             height: 4px;
@@ -319,6 +333,9 @@
             { key: 'sea_level_m', label: 'Sea level', unit: 'm', min: -100, max: 100, step: 1, dec: 0 },
         ]},
         { title: 'Route', params: [
+            { key: 'route_profile', type: 'switch', label: 'Profile',
+              options: [['round', '● Round'], ['rect', '■ Rectangular']],
+              hint: 'Closed solid centred on the surface: half above, half below. The slicer merges it with the terrain.' },
             { key: 'route_width_mm', label: 'Route width', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
             { key: 'route_height_mm', label: 'Route height', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
             { key: 'route_sample_step_m', label: 'Route sample step', unit: 'm', min: 10, max: 500, step: 10, dec: 0 },
@@ -330,6 +347,7 @@
     ];
 
     const sliders = {};
+    const switches = {};
     let paramTimer = null;
     const pendingParams = {};
 
@@ -342,6 +360,12 @@
             for (const p of section.params) {
                 const el = document.createElement('div');
                 el.className = 'param';
+                el.id = `param-${p.key}`;
+                if (p.type === 'switch') {
+                    buildSwitch(el, p);
+                    sec.appendChild(el);
+                    continue;
+                }
                 el.innerHTML = `
                     <div class="param-head">
                         <label for="p-${p.key}">${p.label}</label>
@@ -365,12 +389,43 @@
         }
     }
 
+    function buildSwitch(el, p) {
+        el.innerHTML = `
+            <div class="param-head"><label>${p.label}</label></div>
+            <div class="switch">${p.options.map(([v, text]) =>
+                `<button type="button" data-value="${v}">${text}</button>`).join('')}</div>
+            ${p.hint ? `<div class="param-hint">${p.hint}</div>` : ''}`;
+        const buttons = el.querySelectorAll('button');
+        const set = value => {
+            buttons.forEach(b => b.classList.toggle('active', b.dataset.value === value));
+            if (p.key === 'route_profile') updateRouteProfileUI(value);
+        };
+        buttons.forEach(b => b.addEventListener('click', () => {
+            if (b.classList.contains('active')) return;
+            set(b.dataset.value);
+            pendingParams[p.key] = b.dataset.value;
+            clearTimeout(paramTimer);
+            sendParams();
+        }));
+        switches[p.key] = set;
+    }
+
+    function updateRouteProfileUI(profile) {
+        const round = profile === 'round';
+        document.querySelector('label[for="p-route_width_mm"]').textContent = round ? 'Route diameter' : 'Route width';
+        document.getElementById('param-route_height_mm').classList.toggle('disabled', round);
+        document.getElementById('p-route_height_mm').disabled = round;
+    }
+
     function applyServerParams(params) {
         for (const [key, s] of Object.entries(sliders)) {
             if (params[key] !== undefined && pendingParams[key] === undefined) {
                 s.input.value = params[key];
                 s.show();
             }
+        }
+        for (const [key, set] of Object.entries(switches)) {
+            if (params[key] !== undefined) set(params[key]);
         }
     }
 
