@@ -9,11 +9,104 @@ import numpy as np
 import trimesh
 
 
+MODEL_SHAPES = ("rect", "round")
+
+
+def make_terrain_mesh(xx, yy, zz):
+    """
+    Construit un solide fermé à partir d'une grille structurée de points de surface.
+
+    La grille (rows, cols) peut être déformée (par ex. disque, voir disc_grid)
+    tant que son contour reste orienté dans le sens trigonométrique vu de dessus.
+    Le dessous est plat à z=0.
+
+    Args:
+        xx, yy: Coordonnées x, y des points de surface (rows, cols) en mm
+        zz: Altitudes des points de surface (rows, cols) en mm
+
+    Returns:
+        trimesh.Trimesh: Solide fermé, normales sortantes
+    """
+    rows, cols = zz.shape
+    n = rows * cols
+    top = np.column_stack([xx.ravel(), yy.ravel(), zz.ravel()])
+    bottom = top.copy()
+    bottom[:, 2] = 0.0
+
+    idx = np.arange(n).reshape(rows, cols)
+    a, b = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel()
+    c, d = idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
+
+    perimeter = np.concatenate([
+        idx[0, :], idx[1:, -1], idx[-1, -2::-1], idx[-2:0:-1, 0]
+    ])
+    v0, v1 = perimeter, np.roll(perimeter, -1)
+
+    faces = np.vstack([
+        np.column_stack([a, b, d]), np.column_stack([a, d, c]),                  # dessus
+        n + np.column_stack([a, d, b]), n + np.column_stack([a, c, d]),          # dessous
+        np.column_stack([n + v0, n + v1, v1]), np.column_stack([n + v0, v1, v0]),  # parois
+    ])
+    return trimesh.Trimesh(vertices=np.vstack([top, bottom]), faces=faces, process=True)
+
+
+def disc_grid(n, radius, cx, cy):
+    """
+    Grille n x n déformée en disque (projection elliptique carré -> cercle).
+
+    Le bord du carré devient le cercle de rayon `radius` centré en (cx, cy).
+    """
+    u, v = np.meshgrid(np.linspace(-1, 1, n), np.linspace(-1, 1, n))
+    xx = u * np.sqrt(1 - v ** 2 / 2)
+    yy = v * np.sqrt(1 - u ** 2 / 2)
+    return cx + radius * xx, cy + radius * yy
+
+
+def rect_loop(x0, y0, x1, y1):
+    """Contour rectangulaire, sens trigonométrique."""
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
+
+
+def circle_loop(cx, cy, r, segments=256):
+    """Contour circulaire, sens trigonométrique."""
+    t = np.linspace(0, 2 * np.pi, segments, endpoint=False)
+    return np.column_stack([cx + r * np.cos(t), cy + r * np.sin(t)])
+
+
+def make_frame_mesh(outer, inner, z_top):
+    """
+    Cadre : solide fermé entre deux contours correspondants, de z=0 à z_top.
+
+    Args:
+        outer: Contour extérieur (K, 2), sens trigonométrique
+        inner: Contour intérieur (K, 2), même nombre de points, même sens
+        z_top: Hauteur du dessus du cadre en mm
+
+    Returns:
+        trimesh.Trimesh: Solide fermé, normales sortantes
+    """
+    k = len(outer)
+    def layer(loop, z):
+        return np.column_stack([loop, np.full(k, z)])
+    vertices = np.vstack([layer(outer, 0), layer(outer, z_top), layer(inner, 0), layer(inner, z_top)])
+
+    i = np.arange(k)
+    j = (i + 1) % k
+    ob, ot, ib, it = 0, k, 2 * k, 3 * k
+    faces = np.vstack([
+        np.column_stack([ob + i, ob + j, ot + j]), np.column_stack([ob + i, ot + j, ot + i]),  # extérieur
+        np.column_stack([ib + i, it + j, ib + j]), np.column_stack([ib + i, it + i, it + j]),  # intérieur
+        np.column_stack([ot + i, ot + j, it + j]), np.column_stack([ot + i, it + j, it + i]),  # dessus
+        np.column_stack([ob + i, ib + j, ob + j]), np.column_stack([ob + i, ib + i, ib + j]),  # dessous
+    ])
+    return trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+
+
 def make_mesh(z_mm, x_mm, y_mm, base_mm, sea_mask, sea_drop_mm, route_xy_mm=None,
               route_width_mm=1.2, route_height_mm=1.0, route_profile="round"):
     """
-    Construit un maillage 3D fermé pour le terrain.
-    
+    Construit un maillage 3D fermé pour un terrain rectangulaire.
+
     Args:
         z_mm: Tableau 2D des altitudes en mm
         x_mm: Coordonnées x de la grille en mm
@@ -29,54 +122,18 @@ def make_mesh(z_mm, x_mm, y_mm, base_mm, sea_mask, sea_drop_mm, route_xy_mm=None
     Returns:
         trimesh.Trimesh: Maillage 3D du terrain
     """
-    rows, cols = z_mm.shape
-    
-    # Sommets de la surface
     xx, yy = np.meshgrid(x_mm, y_mm)
     top_z = z_mm.copy()
     top_z[sea_mask] -= sea_drop_mm
-    verts_top = np.column_stack([xx.ravel(), yy.ravel(), top_z.ravel()])
-    faces = []
-    
-    # Deux triangles par cellule de grille
-    idx = np.arange(rows * cols).reshape(rows, cols)
-    a, b = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel()
-    c, d = idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
-    faces.extend(np.column_stack([a, d, b]).tolist())
-    faces.extend(np.column_stack([a, c, d]).tolist())
-    
-    # Sommets du bas à z=0
-    verts_bottom = np.column_stack([xx.ravel(), yy.ravel(), np.zeros(rows * cols)])
-    n = rows * cols
-    all_verts = np.vstack([verts_top, verts_bottom])
-    
-    # Faces du bas (sens inverse)
-    faces.extend(np.column_stack([n + a, n + b, n + d]).tolist())
-    faces.extend(np.column_stack([n + a, n + d, n + c]).tolist())
-    
-    # Parois latérales
-    perimeter = []
-    perimeter.extend(idx[0, :].tolist())
-    perimeter.extend(idx[1:, -1].tolist())
-    perimeter.extend(idx[-1, -2::-1].tolist())
-    perimeter.extend(idx[-2:0:-1, 0].tolist())
-    
-    for i, v0 in enumerate(perimeter):
-        v1 = perimeter[(i + 1) % len(perimeter)]
-        faces.append([v0, v1, n + v1])
-        faces.append([v0, n + v1, n + v0])
-    
-    mesh = trimesh.Trimesh(vertices=all_verts, faces=np.asarray(faces), process=True)
-    
-    # Ajout de la route si spécifiée
+    mesh = make_terrain_mesh(xx, yy, top_z)
+
     if route_xy_mm is not None and len(route_xy_mm) >= 2 and route_width_mm > 0 and route_height_mm > 0:
         route_mesh = build_route_mesh(
             route_xy_mm, z_mm, x_mm, y_mm,
             route_width_mm, route_height_mm, route_profile
         )
-        if route_mesh is not None:
-            mesh = trimesh.util.concatenate([mesh, route_mesh])
-    
+        mesh = trimesh.util.concatenate([mesh, route_mesh])
+
     return mesh
 
 

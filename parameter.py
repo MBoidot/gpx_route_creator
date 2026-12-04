@@ -9,6 +9,11 @@ These values are used throughout the codebase when no explicit parameter is prov
 MAX_DIMENSION_MM = 200.0
 BASE_MM = 5.0
 MARGIN_KM = 3.0
+MODEL_SHAPE = "rect"  # "rect" | "round" (disc centred on the track, diameter = MAX_DIMENSION_MM)
+
+# Frame (inside MAX_DIMENSION_MM; 0 width = no frame)
+FRAME_WIDTH_MM = 0.0
+FRAME_HEIGHT_MM = 3.0  # above the top of the base plate
 
 # Relief Parameters
 RELIEF_MM = 12.0

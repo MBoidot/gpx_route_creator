@@ -31,10 +31,13 @@ from parameter import (
     ROUTE_HEIGHT_MM,
     ROUTE_SAMPLE_STEP_M,
     ROUTE_PROFILE,
+    MODEL_SHAPE,
+    FRAME_WIDTH_MM,
+    FRAME_HEIGHT_MM,
     MAX_GRID,
     OUTPUT_DIR,
 )
-from modules.mesh_builder import ROUTE_PROFILES
+from modules.mesh_builder import ROUTE_PROFILES, MODEL_SHAPES
 
 UPLOAD_DIR = WEB_DIR / 'uploads'
 EXPORT_DIR = PROJECT_ROOT / OUTPUT_DIR
@@ -42,6 +45,7 @@ PREVIEW_GRID = 150  # cells along the longest side; compute_grid_dimensions enfo
 
 # Changing these does not alter the preview, so they don't trigger a rebuild
 EXPORT_ONLY_PARAMS = {'max_grid'}
+CHOICE_PARAMS = {'route_profile': ROUTE_PROFILES, 'model_shape': MODEL_SHAPES}
 
 
 class AppState:
@@ -50,6 +54,7 @@ class AppState:
         self.gpx_path = None
         self.dem_path = None
         self.params = {
+            'model_shape': MODEL_SHAPE,
             'max_dimension_mm': MAX_DIMENSION_MM,
             'base_mm': BASE_MM,
             'margin_km': MARGIN_KM,
@@ -60,6 +65,8 @@ class AppState:
             'route_height_mm': ROUTE_HEIGHT_MM,
             'route_sample_step_m': ROUTE_SAMPLE_STEP_M,
             'route_profile': ROUTE_PROFILE,
+            'frame_width_mm': FRAME_WIDTH_MM,
+            'frame_height_mm': FRAME_HEIGHT_MM,
             'max_grid': MAX_GRID,
         }
         self.preview_pending = False
@@ -97,16 +104,28 @@ def _metric_dem(dem_path, lonlat):
     return _reprojected_dems[key], target_crs
 
 
+FRAME_OVERLAP_MM = 0.5  # frame reaches this far over the terrain edge so the slicer can merge them
+
+
 def build_model(gpx_path, dem_path, params, max_grid):
-    """Build terrain and route meshes. Returns (terrain_mesh, route_mesh_or_None, width_mm, height_mm)."""
+    """
+    Build the model bodies. Returns (terrain, route_or_None, frame_or_None, width_mm, height_mm).
+
+    The terrain fills the area inside the frame; 'max_dimension_mm' is the outer size
+    (diameter for the round shape).
+    """
     import numpy as np
     import rasterio
     from pyproj import CRS, Transformer
+    from scipy.interpolate import RegularGridInterpolator
 
     from modules.gpx_importer import load_gpx, project_track, resample_line
     from modules.geometry import compute_bounds, compute_grid_dimensions
     from modules.topography import read_dem_reprojected
-    from modules.mesh_builder import make_mesh, build_route_mesh
+    from modules.mesh_builder import (
+        make_mesh, make_terrain_mesh, disc_grid, build_route_mesh,
+        make_frame_mesh, rect_loop, circle_loop,
+    )
 
     lonlat = load_gpx(gpx_path)
 
@@ -132,25 +151,37 @@ def build_model(gpx_path, dem_path, params, max_grid):
         raise ValueError("DEM does not cover the GPX track area with the specified margin")
 
     dem_path, target_crs = _metric_dem(dem_path, lonlat)
-
     with rasterio.open(dem_path) as src:
-        b = src.bounds
-        dem_width_m = b.right - b.left
-        dem_height_m = b.top - b.bottom
-    dem_aspect = dem_width_m / dem_height_m
-
-    max_dim = params['max_dimension_mm']
-    if dem_aspect >= 1:
-        width_mm, height_mm = max_dim, max_dim / dem_aspect
-    else:
-        width_mm, height_mm = max_dim * dem_aspect, max_dim
+        dem_m = src.bounds
 
     xy = project_track(lonlat, target_crs)
-    bounds = compute_bounds(xy, params['margin_km'], width_mm / height_mm)
-    if bounds[2] - bounds[0] > dem_width_m or bounds[3] - bounds[1] > dem_height_m:
+    max_dim = params['max_dimension_mm']
+    fw = params['frame_width_mm']
+    round_shape = params['model_shape'] == 'round'
+
+    if round_shape:
+        width_mm = height_mm = max_dim
+        center = (xy.min(axis=0) + xy.max(axis=0)) / 2
+        radius_m = float(np.max(np.linalg.norm(xy - center, axis=1))) + params['margin_km'] * 1000
+        bounds = (center[0] - radius_m, center[1] - radius_m, center[0] + radius_m, center[1] + radius_m)
+    else:
+        dem_aspect = (dem_m.right - dem_m.left) / (dem_m.top - dem_m.bottom)
+        if dem_aspect >= 1:
+            width_mm, height_mm = max_dim, max_dim / dem_aspect
+        else:
+            width_mm, height_mm = max_dim * dem_aspect, max_dim
+
+    inner_w, inner_h = width_mm - 2 * fw, height_mm - 2 * fw
+    if min(inner_w, inner_h) < 10:
+        raise ValueError("Frame is too wide for the model size")
+    if not round_shape:
+        bounds = compute_bounds(xy, params['margin_km'], inner_w / inner_h)
+
+    if (bounds[0] < dem_m.left or bounds[1] < dem_m.bottom or
+            bounds[2] > dem_m.right or bounds[3] > dem_m.top):
         raise ValueError("GPX track with margin exceeds DEM coverage")
 
-    cols, rows = compute_grid_dimensions(bounds, width_mm, height_mm, int(max_grid))
+    cols, rows = compute_grid_dimensions(bounds, inner_w, inner_h, int(max_grid))
     dem, _, nodata_mask = read_dem_reprojected(dem_path, target_crs, bounds, cols, rows)
 
     sea_mask = (dem <= params['sea_level_m']) | nodata_mask
@@ -172,26 +203,44 @@ def build_model(gpx_path, dem_path, params, max_grid):
     z = z[::-1, :]
     sea_mask = sea_mask[::-1, :]
 
-    x_mm = np.linspace(0, width_mm, cols)
-    y_mm = np.linspace(0, height_mm, rows)
+    # Terrain occupies the inner area [fw, size - fw]
+    x_mm = np.linspace(fw, fw + inner_w, cols)
+    y_mm = np.linspace(fw, fw + inner_h, rows)
+    mm_per_m = inner_w / (bounds[2] - bounds[0])
 
-    rx = (xy[:, 0] - bounds[0]) / (bounds[2] - bounds[0]) * width_mm
-    ry = (xy[:, 1] - bounds[1]) / (bounds[3] - bounds[1]) * height_mm
-    route_xy_mm = resample_line(
-        np.column_stack([rx, ry]),
-        params['route_sample_step_m'] / ((bounds[2] - bounds[0]) / width_mm)
-    )
-
-    terrain = make_mesh(z, x_mm, y_mm, params['base_mm'], sea_mask, 0.0)
+    if round_shape:
+        r_mm = inner_w / 2
+        xx, yy = disc_grid(cols, r_mm, max_dim / 2, max_dim / 2)
+        zz = RegularGridInterpolator((y_mm, x_mm), z)(np.column_stack([yy.ravel(), xx.ravel()]))
+        terrain = make_terrain_mesh(xx, yy, zz.reshape(xx.shape))
+    else:
+        terrain = make_mesh(z, x_mm, y_mm, params['base_mm'], sea_mask, 0.0)
     terrain.remove_unreferenced_vertices()
 
+    route_xy_mm = resample_line(
+        (xy - [bounds[0], bounds[1]]) * mm_per_m + fw,
+        params['route_sample_step_m'] * mm_per_m
+    )
     route = None
     if len(route_xy_mm) >= 2 and params['route_width_mm'] > 0 and params['route_height_mm'] > 0:
         route = build_route_mesh(route_xy_mm, z, x_mm, y_mm,
                                  params['route_width_mm'], params['route_height_mm'],
                                  params['route_profile'])
 
-    return terrain, route, width_mm, height_mm
+    frame = None
+    if fw > 0:
+        overlap = min(FRAME_OVERLAP_MM, fw / 2)
+        z_top = params['base_mm'] + params['frame_height_mm']
+        if round_shape:
+            c = max_dim / 2
+            frame = make_frame_mesh(circle_loop(c, c, c), circle_loop(c, c, c - fw - overlap), z_top)
+        else:
+            frame = make_frame_mesh(rect_loop(0, 0, width_mm, height_mm),
+                                    rect_loop(fw - overlap, fw - overlap,
+                                              width_mm - fw + overlap, height_mm - fw + overlap),
+                                    z_top)
+
+    return terrain, route, frame, width_mm, height_mm
 
 
 def _mesh_arrays(mesh):
@@ -226,15 +275,16 @@ def _preview_worker():
 
         t0 = time.perf_counter()
         try:
-            terrain, route, width_mm, height_mm = build_model(gpx, dem, params, PREVIEW_GRID)
+            terrain, route, frame, width_mm, height_mm = build_model(gpx, dem, params, PREVIEW_GRID)
             info = {
                 'dimensions': [width_mm, height_mm],
-                'faces': len(terrain.faces) + (len(route.faces) if route is not None else 0),
+                'faces': sum(len(m.faces) for m in (terrain, route, frame) if m is not None),
                 'seconds': round(time.perf_counter() - t0, 2),
             }
             payload = json.dumps({
                 'terrain': _mesh_arrays(terrain),
                 'route': _mesh_arrays(route) if route is not None else None,
+                'frame': _mesh_arrays(frame) if frame is not None else None,
                 **info,
             }).encode()
             with app_state.lock:
@@ -261,8 +311,8 @@ def start_export(resolution):
         from modules.exporter import export_stl, check_watertight
         try:
             grid = PREVIEW_GRID if resolution == 'low' else params['max_grid']
-            terrain, route, _, _ = build_model(gpx, dem, params, grid)
-            mesh = trimesh.util.concatenate([terrain, route]) if route is not None else terrain
+            bodies = build_model(gpx, dem, params, grid)[:3]
+            mesh = trimesh.util.concatenate([b for b in bodies if b is not None])
             suffix = '_low' if resolution == 'low' else ''
             out = EXPORT_DIR / f"{Path(gpx).stem}{suffix}.stl"
             EXPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -338,8 +388,8 @@ class RequestHandler(SimpleHTTPRequestHandler):
                     if key not in app_state.params:
                         continue
                     try:
-                        if key == 'route_profile':
-                            if value[0] not in ROUTE_PROFILES:
+                        if key in CHOICE_PARAMS:
+                            if value[0] not in CHOICE_PARAMS[key]:
                                 continue
                             app_state.params[key] = value[0]
                         elif key == 'max_grid':

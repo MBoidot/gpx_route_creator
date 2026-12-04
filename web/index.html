@@ -323,6 +323,9 @@
     // ---------- Parameters ----------
     const PARAM_SECTIONS = [
         { title: 'Model', params: [
+            { key: 'model_shape', type: 'switch', label: 'Shape',
+              options: [['rect', '▭ Rectangular'], ['round', '● Round']],
+              hint: 'Round: disc centred on the track, covering the whole track plus the margin.' },
             { key: 'max_dimension_mm', label: 'Max dimension', unit: 'mm', min: 50, max: 1000, step: 10, dec: 0 },
             { key: 'margin_km', label: 'Margin', unit: 'km', min: 0, max: 50, step: 0.5, dec: 1 },
             { key: 'base_mm', label: 'Base thickness', unit: 'mm', min: 1, max: 20, step: 0.5, dec: 1 },
@@ -339,6 +342,12 @@
             { key: 'route_width_mm', label: 'Route width', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
             { key: 'route_height_mm', label: 'Route height', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
             { key: 'route_sample_step_m', label: 'Route sample step', unit: 'm', min: 10, max: 500, step: 10, dec: 0 },
+        ]},
+        { title: 'Frame', params: [
+            { key: 'frame_width_mm', label: 'Frame width', unit: 'mm', min: 0, max: 20, step: 0.5, dec: 1,
+              hint: '0 = no frame. The frame stays inside the max dimension; the terrain shrinks to fit.' },
+            { key: 'frame_height_mm', label: 'Frame height', unit: 'mm', min: 0, max: 40, step: 0.5, dec: 1,
+              hint: 'Measured above the top of the base plate.' },
         ]},
         { title: 'Export resolution', params: [
             { key: 'max_grid', label: 'Export grid', unit: 'cells', min: 100, max: 1500, step: 50, dec: 0,
@@ -379,6 +388,7 @@
                 const show = () => { valueEl.textContent = `${parseFloat(input.value).toFixed(p.dec)} ${p.unit}`; };
                 input.addEventListener('input', () => {
                     show();
+                    onParamChange(p.key, input.value);
                     pendingParams[p.key] = input.value;
                     clearTimeout(paramTimer);
                     paramTimer = setTimeout(sendParams, 200);
@@ -398,7 +408,7 @@
         const buttons = el.querySelectorAll('button');
         const set = value => {
             buttons.forEach(b => b.classList.toggle('active', b.dataset.value === value));
-            if (p.key === 'route_profile') updateRouteProfileUI(value);
+            onParamChange(p.key, value);
         };
         buttons.forEach(b => b.addEventListener('click', () => {
             if (b.classList.contains('active')) return;
@@ -410,11 +420,23 @@
         switches[p.key] = set;
     }
 
-    function updateRouteProfileUI(profile) {
-        const round = profile === 'round';
-        document.querySelector('label[for="p-route_width_mm"]').textContent = round ? 'Route diameter' : 'Route width';
-        document.getElementById('param-route_height_mm').classList.toggle('disabled', round);
-        document.getElementById('p-route_height_mm').disabled = round;
+    function setEnabled(key, enabled) {
+        document.getElementById(`param-${key}`).classList.toggle('disabled', !enabled);
+        document.getElementById(`p-${key}`).disabled = !enabled;
+    }
+
+    // Labels and enabled state that depend on another parameter's value
+    function onParamChange(key, value) {
+        if (key === 'route_profile') {
+            document.querySelector('label[for="p-route_width_mm"]').textContent =
+                value === 'round' ? 'Route diameter' : 'Route width';
+            setEnabled('route_height_mm', value !== 'round');
+        } else if (key === 'model_shape') {
+            document.querySelector('label[for="p-max_dimension_mm"]').textContent =
+                value === 'round' ? 'Diameter' : 'Max dimension';
+        } else if (key === 'frame_width_mm') {
+            setEnabled('frame_height_mm', parseFloat(value) > 0);
+        }
     }
 
     function applyServerParams(params) {
@@ -422,6 +444,7 @@
             if (params[key] !== undefined && pendingParams[key] === undefined) {
                 s.input.value = params[key];
                 s.show();
+                onParamChange(key, params[key]);
             }
         }
         for (const [key, set] of Object.entries(switches)) {
@@ -460,9 +483,10 @@
 
     const terrainMat = new THREE.MeshStandardMaterial({ color: 0xcdbfa8, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
     const routeMat = new THREE.MeshStandardMaterial({ color: 0xff4040, roughness: 0.6, metalness: 0 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.8, metalness: 0 });
     const wireMat = new THREE.MeshBasicMaterial({ color: 0x223355, wireframe: true, transparent: true, opacity: 0.35 });
 
-    let terrainMesh = null, routeMesh = null, wireMesh = null, grid = null;
+    let terrainMesh = null, routeMesh = null, frameMesh = null, wireMesh = null, grid = null;
     let showWire = false;
     let fittedSize = 0;
     let shownVersion = 0;
@@ -498,8 +522,8 @@
     }
 
     function setModel(data) {
-        disposeMesh(wireMesh); disposeMesh(terrainMesh); disposeMesh(routeMesh);
-        terrainMesh = routeMesh = wireMesh = null;
+        disposeMesh(wireMesh); disposeMesh(terrainMesh); disposeMesh(routeMesh); disposeMesh(frameMesh);
+        terrainMesh = routeMesh = frameMesh = wireMesh = null;
 
         const terrainGeo = makeGeometry(data.terrain);
         terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
@@ -509,6 +533,15 @@
         if (data.route) {
             routeMesh = new THREE.Mesh(makeGeometry(data.route), routeMat);
             model.add(routeMesh);
+        }
+        if (data.frame) {
+            // Non-indexed so the frame's sharp edges get flat normals instead of smoothed ones
+            const indexed = makeGeometry(data.frame);
+            const frameGeo = indexed.toNonIndexed();
+            indexed.dispose();
+            frameGeo.computeVertexNormals();
+            frameMesh = new THREE.Mesh(frameGeo, frameMat);
+            model.add(frameMesh);
         }
 
         // Centre the footprint on the origin, base sitting on y=0
