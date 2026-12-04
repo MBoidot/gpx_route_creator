@@ -1,0 +1,521 @@
+/*
+ * GPX Route Creator, static web version (GitHub Pages).
+ * UI, 3D viewer and file handling; meshes are built in js/worker.js.
+ */
+import { parseGpx, readDem } from './inputs.js';
+
+const overlay = document.getElementById('view-overlay');
+const overlayHtml = overlay.innerHTML;
+if (typeof THREE === 'undefined' || typeof THREE.OrbitControls === 'undefined') {
+    overlay.textContent = 'Three.js could not be loaded from the CDN. Check your internet connection and reload.';
+    overlay.classList.add('error');
+    throw new Error('Three.js not loaded');
+}
+
+// ---------- Parameters (defaults from parameter.py) ----------
+const DEFAULTS = {
+    model_shape: 'rect',
+    max_dimension_mm: 200,
+    margin_km: 3,
+    base_mm: 5,
+    relief_mm: 12,
+    vertical_exaggeration: 1.5,
+    sea_level_m: 0,
+    route_profile: 'round',
+    route_width_mm: 1.2,
+    route_height_mm: 1.0,
+    route_sample_step_m: 80,
+    frame_width_mm: 0,
+    frame_height_mm: 3,
+    max_grid: 700,
+};
+const PREVIEW_GRID = 150;
+const EXPORT_ONLY = new Set(['max_grid']);  // changing these does not alter the preview
+const STORAGE_KEY = 'gpx-route-creator.params';
+
+const PARAM_SECTIONS = [
+    { title: 'Model', params: [
+        { key: 'model_shape', type: 'switch', label: 'Shape',
+          options: [['rect', '▭ Rectangular'], ['round', '● Round']],
+          hint: 'Round: disc centred on the track, covering the whole track plus the margin.' },
+        { key: 'max_dimension_mm', label: 'Max dimension', unit: 'mm', min: 50, max: 1000, step: 10, dec: 0 },
+        { key: 'margin_km', label: 'Margin', unit: 'km', min: 0, max: 50, step: 0.5, dec: 1 },
+        { key: 'base_mm', label: 'Base thickness', unit: 'mm', min: 1, max: 20, step: 0.5, dec: 1 },
+    ]},
+    { title: 'Relief', params: [
+        { key: 'relief_mm', label: 'Relief', unit: 'mm', min: 1, max: 50, step: 1, dec: 0 },
+        { key: 'vertical_exaggeration', label: 'Vertical exaggeration', unit: '×', min: 1, max: 5, step: 0.1, dec: 1 },
+        { key: 'sea_level_m', label: 'Sea level', unit: 'm', min: -100, max: 100, step: 1, dec: 0 },
+    ]},
+    { title: 'Route', params: [
+        { key: 'route_profile', type: 'switch', label: 'Profile',
+          options: [['round', '● Round'], ['rect', '■ Rectangular']],
+          hint: 'Closed solid centred on the surface: half above, half below. The slicer merges it with the terrain.' },
+        { key: 'route_width_mm', label: 'Route width', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
+        { key: 'route_height_mm', label: 'Route height', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
+        { key: 'route_sample_step_m', label: 'Route sample step', unit: 'm', min: 10, max: 500, step: 10, dec: 0 },
+    ]},
+    { title: 'Frame', params: [
+        { key: 'frame_width_mm', label: 'Frame width', unit: 'mm', min: 0, max: 20, step: 0.5, dec: 1,
+          hint: '0 = no frame. The frame stays inside the max dimension; the terrain shrinks to fit.' },
+        { key: 'frame_height_mm', label: 'Frame height', unit: 'mm', min: 0, max: 40, step: 0.5, dec: 1,
+          hint: 'Measured above the top of the base plate.' },
+    ]},
+    { title: 'Export resolution', params: [
+        { key: 'max_grid', label: 'Export grid', unit: 'cells', min: 100, max: 1500, step: 50, dec: 0,
+          hint: 'Used by High res export only. The preview uses a coarse grid for speed. Large grids need a lot of memory.' },
+    ]},
+];
+
+const SPECS = Object.fromEntries(PARAM_SECTIONS.flatMap(s => s.params).map(p => [p.key, p]));
+
+function loadParams() {
+    const params = { ...DEFAULTS };
+    try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        for (const [key, value] of Object.entries(saved)) {
+            const spec = SPECS[key];
+            if (!spec) continue;
+            if (spec.type === 'switch') {
+                if (spec.options.some(([v]) => v === value)) params[key] = value;
+            } else if (Number.isFinite(value) && value >= spec.min && value <= spec.max) {
+                params[key] = value;
+            }
+        }
+    } catch { /* ignore unreadable storage */ }
+    return params;
+}
+
+const params = loadParams();
+const controlsByKey = {};
+
+function saveParams() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(params)); } catch { /* storage may be disabled */ }
+}
+
+function buildParams() {
+    const root = document.getElementById('params');
+    for (const section of PARAM_SECTIONS) {
+        const sec = document.createElement('div');
+        sec.className = 'param-section';
+        sec.innerHTML = `<h3>${section.title}</h3>`;
+        for (const p of section.params) {
+            const el = document.createElement('div');
+            el.className = 'param';
+            el.id = `param-${p.key}`;
+            sec.appendChild(el);
+            if (p.type === 'switch') buildSwitch(el, p); else buildSlider(el, p);
+        }
+        root.appendChild(sec);
+    }
+}
+
+function buildSlider(el, p) {
+    el.innerHTML = `
+        <div class="param-head">
+            <label for="p-${p.key}">${p.label}</label>
+            <span class="value"></span>
+        </div>
+        <input type="range" id="p-${p.key}" min="${p.min}" max="${p.max}" step="${p.step}">
+        ${p.hint ? `<div class="param-hint">${p.hint}</div>` : ''}`;
+    const input = el.querySelector('input');
+    const valueEl = el.querySelector('.value');
+    const set = value => {
+        input.value = value;
+        valueEl.textContent = `${Number(value).toFixed(p.dec)} ${p.unit}`;
+        onParamChange(p.key, value);
+    };
+    input.addEventListener('input', () => {
+        set(input.value);
+        setParam(p.key, parseFloat(input.value));
+    });
+    controlsByKey[p.key] = set;
+}
+
+function buildSwitch(el, p) {
+    el.innerHTML = `
+        <div class="param-head"><label>${p.label}</label></div>
+        <div class="switch">${p.options.map(([v, text]) =>
+            `<button type="button" data-value="${v}">${text}</button>`).join('')}</div>
+        ${p.hint ? `<div class="param-hint">${p.hint}</div>` : ''}`;
+    const buttons = el.querySelectorAll('button');
+    const set = value => {
+        buttons.forEach(b => b.classList.toggle('active', b.dataset.value === value));
+        onParamChange(p.key, value);
+    };
+    buttons.forEach(b => b.addEventListener('click', () => {
+        if (b.classList.contains('active')) return;
+        set(b.dataset.value);
+        setParam(p.key, b.dataset.value);
+    }));
+    controlsByKey[p.key] = set;
+}
+
+function setEnabled(key, enabled) {
+    document.getElementById(`param-${key}`).classList.toggle('disabled', !enabled);
+    document.getElementById(`p-${key}`).disabled = !enabled;
+}
+
+// Labels and enabled state that depend on another parameter's value
+function onParamChange(key, value) {
+    if (key === 'route_profile') {
+        document.querySelector('label[for="p-route_width_mm"]').textContent =
+            value === 'round' ? 'Route diameter' : 'Route width';
+        setEnabled('route_height_mm', value !== 'round');
+    } else if (key === 'model_shape') {
+        document.querySelector('label[for="p-max_dimension_mm"]').textContent =
+            value === 'round' ? 'Diameter' : 'Max dimension';
+    } else if (key === 'frame_width_mm') {
+        setEnabled('frame_height_mm', parseFloat(value) > 0);
+    }
+}
+
+function setParam(key, value) {
+    params[key] = value;
+    saveParams();
+    if (!EXPORT_ONLY.has(key)) requestPreview();
+}
+
+function showAllParams() {
+    for (const [key, set] of Object.entries(controlsByKey)) set(params[key]);
+}
+
+document.getElementById('reset-params').addEventListener('click', () => {
+    Object.assign(params, DEFAULTS);
+    saveParams();
+    showAllParams();
+    requestPreview();
+});
+
+// ---------- 3D viewer ----------
+const view = document.getElementById('view');
+const canvas = document.getElementById('model-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x15151f);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 10000);
+const orbit = new THREE.OrbitControls(camera, canvas);
+orbit.enableDamping = true;
+orbit.dampingFactor = 0.08;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 0.3));
+// Low north-west sun, as in cartographic hillshading
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(-1, 0.9, -0.5);
+scene.add(sun);
+
+const model = new THREE.Group();
+model.rotation.x = -Math.PI / 2;  // model is Z-up, three.js is Y-up
+scene.add(model);
+
+const terrainMat = new THREE.MeshStandardMaterial({ color: 0xcdbfa8, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+const routeMat = new THREE.MeshStandardMaterial({ color: 0xff4040, roughness: 0.6, metalness: 0 });
+const frameMat = new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.8, metalness: 0 });
+const wireMat = new THREE.MeshBasicMaterial({ color: 0x223355, wireframe: true, transparent: true, opacity: 0.35 });
+
+let terrainMesh = null, routeMesh = null, frameMesh = null, wireMesh = null, grid = null;
+let showWire = false;
+let fittedSize = 0;
+
+function resize() {
+    const w = view.clientWidth, h = view.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+resize();
+
+(function animate() {
+    requestAnimationFrame(animate);
+    orbit.update();
+    renderer.render(scene, camera);
+})();
+
+function makeGeometry(body) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(body.vertices, 3));
+    g.setIndex(new THREE.BufferAttribute(body.faces, 1));
+    g.computeVertexNormals();
+    return g;
+}
+
+function disposeMesh(m) {
+    if (!m) return;
+    model.remove(m);
+    if (m !== wireMesh) m.geometry.dispose();
+}
+
+function setModel(data) {
+    disposeMesh(wireMesh); disposeMesh(terrainMesh); disposeMesh(routeMesh); disposeMesh(frameMesh);
+    terrainMesh = routeMesh = frameMesh = wireMesh = null;
+
+    const terrainGeo = makeGeometry(data.terrain);
+    terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+    wireMesh = new THREE.Mesh(terrainGeo, wireMat);
+    wireMesh.visible = showWire;
+    model.add(terrainMesh, wireMesh);
+    if (data.route) {
+        routeMesh = new THREE.Mesh(makeGeometry(data.route), routeMat);
+        model.add(routeMesh);
+    }
+    if (data.frame) {
+        // Non-indexed so the frame's sharp edges get flat normals instead of smoothed ones
+        const indexed = makeGeometry(data.frame);
+        const frameGeo = indexed.toNonIndexed();
+        indexed.dispose();
+        frameGeo.computeVertexNormals();
+        frameMesh = new THREE.Mesh(frameGeo, frameMat);
+        model.add(frameMesh);
+    }
+
+    // Centre the footprint on the origin, base sitting on y=0
+    const [w, h] = data.dimensions;
+    model.position.set(-w / 2, 0, h / 2);
+
+    const size = Math.max(w, h);
+    if (grid) { scene.remove(grid); grid.geometry.dispose(); }
+    grid = new THREE.GridHelper(size * 1.4, 14, 0x3a3a4a, 0x2a2a36);
+    grid.position.y = -0.01;
+    scene.add(grid);
+
+    // Refit only on first load or when the model size changes a lot, so the user's view is kept
+    if (!fittedSize || size / fittedSize > 1.3 || size / fittedSize < 0.77) fitCamera(size);
+}
+
+function fitCamera(size) {
+    fittedSize = size;
+    camera.near = size / 500;
+    camera.far = size * 50;
+    camera.updateProjectionMatrix();
+    camera.position.set(0, size * 0.75, size * 0.95);
+    orbit.target.set(0, 0, 0);
+    orbit.update();
+}
+
+document.getElementById('reset-view').addEventListener('click', () => { if (fittedSize) fitCamera(fittedSize); });
+document.getElementById('toggle-wireframe').addEventListener('click', e => {
+    showWire = !showWire;
+    if (wireMesh) wireMesh.visible = showWire;
+    e.currentTarget.classList.toggle('active', showWire);
+});
+document.getElementById('toggle-side').addEventListener('click', () => {
+    document.body.classList.toggle('side-collapsed');
+});
+
+// ---------- Worker ----------
+const state = {
+    gpx: { name: null, status: null, message: null },   // status: null | 'loading' | 'ok' | 'error'
+    dem: { name: null, status: null, message: null },
+    preview: { busy: false, pending: false, error: null, info: null, hasMesh: false },
+    export: { state: 'idle' },
+    workerError: null,
+};
+let nextId = 1;
+let exportUrl = null;
+
+const worker = new Worker(new URL('worker.js', import.meta.url));
+
+worker.onerror = e => {
+    state.workerError = `Processing engine failed to start (${e.message || 'check your internet connection'})`;
+    state.preview.busy = false;
+    if (state.export.state === 'running') state.export = { state: 'error', error: state.workerError };
+    render();
+};
+
+worker.onmessage = ({ data }) => {
+    if (data.type === 'preview' || (data.type === 'error' && data.purpose === 'preview')) {
+        state.preview.busy = false;
+        if (data.type === 'preview') {
+            setModel(data);
+            state.preview.hasMesh = true;
+            state.preview.error = null;
+            state.preview.info = { dimensions: data.dimensions, faces: data.faces, seconds: data.seconds };
+        } else {
+            state.preview.error = data.message;
+        }
+        if (state.preview.pending) sendPreview();
+    } else if (data.type === 'export' || (data.type === 'error' && data.purpose === 'export')) {
+        finishExport(data);
+    }
+    render();
+};
+
+function ready() {
+    return state.gpx.status === 'ok' && state.dem.status === 'ok' && !state.workerError;
+}
+
+/** Rebuild the preview; rapid calls are coalesced into one build with the latest parameters. */
+function requestPreview() {
+    if (!ready()) return;
+    state.preview.pending = true;
+    if (!state.preview.busy) sendPreview();
+    render();
+}
+
+function sendPreview() {
+    state.preview.pending = false;
+    state.preview.busy = true;
+    worker.postMessage({ type: 'build', id: nextId++, purpose: 'preview', params: { ...params }, grid: PREVIEW_GRID });
+}
+
+// ---------- Files ----------
+async function loadGpx(file) {
+    state.gpx = { name: file.name, status: 'loading', message: null };
+    render();
+    try {
+        const lonlat = parseGpx(await file.text());
+        worker.postMessage({ type: 'track', lonlat });
+        state.gpx = { name: file.name, status: 'ok', message: `${(lonlat.length / 2).toLocaleString()} points` };
+        requestPreview();
+    } catch (err) {
+        state.gpx = { name: file.name, status: 'error', message: err.message };
+    }
+    render();
+}
+
+async function loadDem(file) {
+    state.dem = { name: file.name, status: 'loading', message: null };
+    render();
+    try {
+        const { dem, info } = await readDem(await file.arrayBuffer());
+        worker.postMessage({ type: 'dem', dem }, [dem.data.buffer]);
+        state.dem = { name: file.name, status: 'ok', message: info };
+        requestPreview();
+    } catch (err) {
+        state.dem = { name: file.name, status: 'error', message: err.message };
+    }
+    render();
+}
+
+for (const [kind, load] of [['gpx', loadGpx], ['dem', loadDem]]) {
+    const input = document.getElementById(`${kind}-upload`);
+    document.getElementById(`${kind}-button`).addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+        const file = input.files[0];
+        input.value = '';
+        if (file) load(file);
+    });
+}
+
+// Drag and drop: .gpx files go to the track, anything else to the DEM
+view.addEventListener('dragover', e => e.preventDefault());
+view.addEventListener('drop', e => {
+    e.preventDefault();
+    for (const file of e.dataTransfer.files) {
+        if (/\.gpx$/i.test(file.name)) loadGpx(file); else loadDem(file);
+    }
+});
+
+// ---------- Export ----------
+function stem(name) {
+    return (name || 'relief').replace(/\.[^.]*$/, '');
+}
+
+document.getElementById('export-btn').addEventListener('click', () => {
+    const resolution = document.querySelector('input[name="export-res"]:checked').value;
+    state.export = { state: 'running', resolution };
+    worker.postMessage({
+        type: 'build', id: nextId++, purpose: 'export', params: { ...params },
+        grid: resolution === 'low' ? PREVIEW_GRID : params.max_grid,
+    });
+    render();
+});
+
+function finishExport(data) {
+    if (data.type === 'error') {
+        state.export = { state: 'error', error: data.message };
+        return;
+    }
+    if (exportUrl) URL.revokeObjectURL(exportUrl);
+    exportUrl = URL.createObjectURL(new Blob([data.stl], { type: 'model/stl' }));
+    const file = `${stem(state.gpx.name)}${state.export.resolution === 'low' ? '_low' : ''}.stl`;
+    state.export = { state: 'done', file, faces: data.faces, watertight: data.watertight, seconds: data.seconds };
+
+    const a = document.createElement('a');
+    a.href = exportUrl;
+    a.download = file;
+    a.click();
+}
+
+// ---------- Status ----------
+function setChip(id, cls, text) {
+    const el = document.getElementById(`chip-${id}`);
+    el.className = `chip ${cls || ''}`;
+    el.lastElementChild.textContent = text;
+}
+
+function render() {
+    for (const kind of ['gpx', 'dem']) {
+        const K = kind.toUpperCase();
+        const s = state[kind];
+        const nameEl = document.getElementById(`${kind}-name`);
+        nameEl.textContent = s.name || `No ${K} file selected`;
+        nameEl.title = s.name ? `${s.name}${s.message ? ` (${s.message})` : ''}` : '';
+        nameEl.classList.toggle('loaded', s.status === 'ok');
+        if (s.status === 'loading') setChip(kind, 'busy', `${K} reading…`);
+        else if (s.status === 'error') setChip(kind, 'error', `${K}: ${s.message}`);
+        else if (s.status === 'ok') setChip(kind, 'ok', `${K} loaded`);
+        else setChip(kind, '', K);
+    }
+
+    const p = state.preview;
+    const busy = p.busy || p.pending;
+    document.getElementById('view-busy').classList.toggle('show', busy && p.hasMesh);
+
+    if (state.workerError) setChip('preview', 'error', state.workerError);
+    else if (busy) setChip('preview', 'busy', p.hasMesh ? 'Updating preview…' : 'Building preview…');
+    else if (p.error) setChip('preview', 'error', `Error: ${p.error}`);
+    else if (p.hasMesh) setChip('preview', 'ok', `Preview ready (${p.info.seconds}s)`);
+    else setChip('preview', '', ready() ? 'Ready' : 'Waiting for files');
+
+    if (!p.hasMesh && (state.workerError || p.error || busy)) {
+        overlay.hidden = false;
+        const error = state.workerError || (!busy && p.error && `Preview failed: ${p.error}`);
+        overlay.classList.toggle('error', !!error);
+        overlay.textContent = error || 'Building preview…';
+    } else {
+        overlay.hidden = p.hasMesh;
+        if (!p.hasMesh && overlay.innerHTML !== overlayHtml) {
+            overlay.classList.remove('error');
+            overlay.innerHTML = overlayHtml;
+        }
+    }
+
+    const info = document.getElementById('view-info');
+    if (p.info) {
+        info.hidden = false;
+        const [w, h] = p.info.dimensions;
+        info.textContent = `${w.toFixed(0)} × ${h.toFixed(0)} mm · ${p.info.faces.toLocaleString()} faces · preview grid ${PREVIEW_GRID}`
+            + (p.error && !busy ? ' · showing last valid preview' : '');
+    }
+
+    document.getElementById('reset-view').disabled = !p.hasMesh;
+    document.getElementById('toggle-wireframe').disabled = !p.hasMesh;
+
+    const exp = state.export;
+    document.getElementById('export-btn').disabled = !ready() || exp.state === 'running';
+    const result = document.getElementById('export-result');
+    result.replaceChildren();
+    if (exp.state === 'running') {
+        result.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Building ${exp.resolution} res STL…`;
+    } else if (exp.state === 'done') {
+        const a = document.createElement('a');
+        a.href = exportUrl;
+        a.download = exp.file;
+        a.textContent = `📥 ${exp.file}`;
+        result.append(a, ` · ${exp.faces.toLocaleString()} faces · ${exp.watertight ? 'watertight' : 'NOT watertight'} · ${exp.seconds}s`);
+    } else if (exp.state === 'error') {
+        const span = document.createElement('span');
+        span.className = 'error';
+        span.textContent = `Export failed: ${exp.error}`;
+        result.append(span);
+    }
+}
+
+buildParams();
+showAllParams();
+render();

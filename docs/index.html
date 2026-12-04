@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GPX Route Creator - 3D Relief Generator</title>
+    <meta name="description" content="Turn a GPX track and a GeoTIFF elevation model into a 3D printable relief (STL), entirely in your browser.">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗺️</text></svg>">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <header class="header">
+        <h1>🗺️ GPX Route Creator</h1>
+        <p>Convert GPX tracks to 3D printable relief models. Everything runs in your browser: your files are never uploaded.</p>
+        <a class="header-link" href="https://github.com/MBoidot/gpx_route_creator" target="_blank" rel="noopener">Source on GitHub</a>
+    </header>
+
+    <div class="top-bar">
+        <button class="btn btn-secondary" id="toggle-side" title="Show/hide parameters">☰ Parameters</button>
+        <div class="divider"></div>
+        <div class="file-input">
+            <button class="btn btn-secondary" id="gpx-button">📁 GPX</button>
+            <span class="file-name" id="gpx-name">No GPX file selected</span>
+            <input type="file" id="gpx-upload" accept=".gpx" hidden>
+        </div>
+        <div class="file-input">
+            <button class="btn btn-secondary" id="dem-button">🗺️ DEM</button>
+            <span class="file-name" id="dem-name">No DEM file selected</span>
+            <input type="file" id="dem-upload" accept=".tif,.tiff" hidden>
+        </div>
+        <div class="status-row">
+            <div class="chip" id="chip-gpx"><span class="dot"></span><span>GPX</span></div>
+            <div class="chip" id="chip-dem"><span class="dot"></span><span>DEM</span></div>
+            <div class="chip" id="chip-preview"><span class="dot"></span><span>Waiting for files</span></div>
+        </div>
+    </div>
+
+    <aside class="side-panel">
+        <h2>🎛️ Parameters</h2>
+        <div id="params"></div>
+        <button class="btn btn-secondary" id="reset-params">↺ Reset to defaults</button>
+    </aside>
+
+    <main class="view" id="view">
+        <canvas id="model-canvas"></canvas>
+        <div class="view-overlay" id="view-overlay">
+            <div>
+                <p>Load a GPX track and a DEM (GeoTIFF) to see the 3D preview.</p>
+                <p class="overlay-hint">The DEM must cover the track plus the margin, for example an SRTM or
+                    Copernicus GLO-30 GeoTIFF downloaded from OpenTopography.</p>
+            </div>
+        </div>
+        <div class="view-busy" id="view-busy"><span class="spinner"></span><span>Updating preview…</span></div>
+        <div class="view-toolbar">
+            <button class="btn btn-secondary" id="reset-view" disabled>🔄 Reset view</button>
+            <button class="btn btn-secondary" id="toggle-wireframe" disabled>🔗 Wireframe</button>
+        </div>
+        <div class="view-info" id="view-info" hidden></div>
+    </main>
+
+    <footer class="export-bar">
+        <span class="label">💾 Export STL</span>
+        <div class="radio-group">
+            <label><input type="radio" name="export-res" value="low"> Low res (preview grid)</label>
+            <label><input type="radio" name="export-res" value="high" checked> High res (export grid)</label>
+        </div>
+        <button class="btn btn-primary" id="export-btn" disabled>📥 Export STL</button>
+        <span id="export-result"></span>
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>
