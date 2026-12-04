@@ -5,199 +5,216 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GPX Route Creator - 3D Relief Generator</title>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --bg: #222;
+            --panel: #2a2a2a;
+            --panel-2: #333;
+            --border: #444;
+            --text: #ddd;
+            --muted: #999;
+            --accent: #ff5555;
+            --ok: #4ade80;
+            --warn: #fbbf24;
+            --side-w: 290px;
         }
-        
+
+        html, body { height: 100%; }
+
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: #333333;
-            color: #dddddd;
-            min-height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 12px;
+            display: grid;
+            grid-template-rows: auto auto 1fr auto;
+            grid-template-columns: var(--side-w) 1fr;
+            grid-template-areas:
+                "header header"
+                "topbar topbar"
+                "side   view"
+                "export export";
+            overflow: hidden;
         }
-        
+        body.side-collapsed { grid-template-columns: 0 1fr; }
+        body.side-collapsed .side-panel { visibility: hidden; padding: 0; border: 0; }
+
+        /* Header */
         .header {
-            background: #222222;
-            padding: 12px;
-            border-bottom: 1px solid #555;
-        }
-        
-        .header h1 {
-            color: #ff5555;
-            font-size: 18px;
-            margin-bottom: 4px;
-        }
-        
-        .header p {
-            color: #aaa;
-            font-size: 11px;
-        }
-        
-        .container {
-            max-width: 1400px;
-            margin: 0 auto;
-            padding: 15px;
-        }
-        
-        .top-row {
+            grid-area: header;
+            background: #1a1a1a;
+            padding: 10px 18px;
+            border-bottom: 1px solid var(--border);
             display: flex;
-            gap: 15px;
+            align-items: baseline;
+            gap: 14px;
         }
-        
-        .file-upload-section {
-            flex: 0 0 300px;
-        }
-        
-        .parameters-section {
-            flex: 1;
-        }
-        
-        .file-upload-section {
-            background: #222222;
-            border-radius: 6px;
-            padding: 10px;
-            border: 1px solid #555;
-        }
-        
-        .file-upload-section h2 {
-            color: #ff5555;
-            margin-bottom: 8px;
-            font-size: 14px;
-        }
-        
-        .file-upload-simple {
+        .header h1 { color: var(--accent); font-size: 17px; }
+        .header p { color: var(--muted); font-size: 11px; }
+
+        /* Top bar: inputs + status */
+        .top-bar {
+            grid-area: topbar;
+            background: var(--panel);
+            border-bottom: 1px solid var(--border);
+            padding: 8px 18px;
             display: flex;
-            gap: 10px;
+            align-items: center;
+            gap: 14px;
             flex-wrap: wrap;
         }
-        
-        .file-input {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        
-        .file-input input[type="text"] {
-            flex: 1;
-            min-width: 150px;
-            padding: 6px;
+        .file-input { display: flex; align-items: center; gap: 6px; }
+        .file-input .file-name {
+            min-width: 170px;
+            max-width: 260px;
+            padding: 6px 8px;
             border: 1px solid #555;
             border-radius: 3px;
-            background: #333;
-            color: #ddd;
+            background: #3a3a3a;
+            color: var(--muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
             font-size: 11px;
         }
-        
-        .parameters-section {
-            background: #222222;
-            border-radius: 6px;
-            padding: 10px;
-            margin-bottom: 10px;
-            border: 1px solid #555;
+        .file-input .file-name.loaded { color: var(--text); }
+        .divider { width: 1px; align-self: stretch; background: var(--border); }
+        .status-row { display: flex; align-items: center; gap: 16px; margin-left: auto; font-size: 11px; }
+        .chip { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; flex-shrink: 0; }
+        .chip.ok .dot { background: var(--ok); }
+        .chip.busy .dot { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+        .chip.error .dot { background: var(--accent); }
+        .chip.ok, .chip.busy { color: var(--text); }
+        .chip.error { color: var(--accent); }
+        @keyframes pulse { 50% { opacity: 0.3; } }
+
+        /* Side panel: parameters */
+        .side-panel {
+            grid-area: side;
+            background: var(--panel);
+            border-right: 1px solid var(--border);
+            padding: 12px 14px;
+            overflow-y: auto;
+            min-height: 0;
         }
-        
-        .parameters-section h2 {
-            color: #ff5555;
-            margin-bottom: 8px;
-            font-size: 14px;
+        .side-panel h2 { color: var(--accent); font-size: 13px; margin-bottom: 10px; }
+        .param-section { margin-bottom: 14px; }
+        .param-section h3 {
+            color: var(--muted);
+            font-size: 10px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            margin-bottom: 6px;
         }
-        
-        .params-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-            gap: 3px;
+        .param {
+            background: var(--panel-2);
+            border: 1px solid #484848;
+            border-radius: 4px;
+            padding: 7px 9px;
+            margin-bottom: 6px;
         }
-        
-        .param-group {
-            background: #333333;
-            border-radius: 3px;
-            padding: 4px;
-            border: 1px solid #555;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-        
-        .param-group label {
-            color: #ccc;
-            font-size: 9px;
-            font-weight: 500;
-            min-width: 80px;
-        }
-        
-        .param-group .value-display {
-            color: #ddd;
-            font-size: 11px;
-            font-weight: bold;
-            min-width: 45px;
-            text-align: right;
-        }
-        
-        .param-group input[type="range"] {
-            flex: 1;
-            height: 3px;
+        .param-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+        .param-head label { color: #ccc; font-size: 11px; }
+        .param-head .value { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+        .param-hint { color: var(--muted); font-size: 10px; margin-top: 3px; }
+        input[type="range"] {
+            width: 100%;
+            height: 4px;
             border-radius: 2px;
             background: #555;
             outline: none;
             -webkit-appearance: none;
-        }
-        
-        .param-group input[type="range"]::-webkit-slider-thumb {
-            -webkit-appearance: none;
             appearance: none;
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            background: #ff5555;
-            cursor: pointer;
         }
-        
-        .param-group input[type="range"]::-moz-range-thumb {
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            background: #ff5555;
-            cursor: pointer;
-            border: none;
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 14px; height: 14px; border-radius: 50%;
+            background: var(--accent); cursor: pointer;
         }
-        
-        .visualization-section {
-            background: #222222;
-            border-radius: 6px;
-            padding: 10px;
-            border: 1px solid #555;
-            margin-bottom: 10px;
+        input[type="range"]::-moz-range-thumb {
+            width: 14px; height: 14px; border-radius: 50%;
+            background: var(--accent); cursor: pointer; border: none;
         }
-        
-        .visualization-section h2 {
-            color: #ff5555;
-            margin-bottom: 8px;
-            font-size: 14px;
-        }
-        
-        .canvas-container {
-            width: 100%;
-            height: 350px;
-            background: #111;
-            border-radius: 4px;
+
+        /* Center: 3D view */
+        .view {
+            grid-area: view;
             position: relative;
-            overflow: hidden;
+            min-width: 0;
+            min-height: 0;
+            background: #15151f;
         }
-        
-        #model-canvas {
-            width: 100%;
-            height: 100%;
-        }
-        
-        .controls {
+        #model-canvas { display: block; width: 100%; height: 100%; }
+        .view-toolbar {
+            position: absolute;
+            top: 10px;
+            right: 10px;
             display: flex;
-            gap: 10px;
-            margin-top: 15px;
+            gap: 6px;
+        }
+        .view-info {
+            position: absolute;
+            left: 10px;
+            bottom: 10px;
+            color: var(--muted);
+            font-size: 10px;
+            background: rgba(0, 0, 0, 0.45);
+            padding: 4px 8px;
+            border-radius: 3px;
+            pointer-events: none;
+        }
+        .view-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            color: var(--muted);
+            font-size: 13px;
+            text-align: center;
+            padding: 20px;
+        }
+        .view-overlay.error { color: var(--accent); }
+        .view-overlay[hidden], .view-info[hidden] { display: none; }
+        .view-busy {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            display: none;
+            align-items: center;
+            gap: 8px;
+            background: rgba(0, 0, 0, 0.55);
+            padding: 5px 10px;
+            border-radius: 3px;
+            font-size: 11px;
+        }
+        .view-busy.show { display: flex; }
+
+        /* Bottom bar: export */
+        .export-bar {
+            grid-area: export;
+            background: var(--panel);
+            border-top: 1px solid var(--border);
+            padding: 9px 18px;
+            display: flex;
+            align-items: center;
+            gap: 16px;
             flex-wrap: wrap;
         }
-        
+        .export-bar .label { color: var(--accent); font-weight: 600; }
+        .radio-group { display: flex; gap: 12px; }
+        .radio-group label { display: flex; align-items: center; gap: 5px; cursor: pointer; color: #ccc; }
+        .radio-group input { accent-color: var(--accent); }
+        #export-result { font-size: 11px; color: var(--muted); }
+        #export-result a { color: var(--ok); text-decoration: none; }
+        #export-result a:hover { text-decoration: underline; }
+        #export-result .error { color: var(--accent); }
+
+        /* Buttons */
         .btn {
             padding: 6px 12px;
             border: none;
@@ -205,693 +222,413 @@
             cursor: pointer;
             font-size: 11px;
             font-weight: 500;
-            transition: all 0.3s;
-            display: flex;
+            display: inline-flex;
             align-items: center;
-            gap: 4px;
+            gap: 5px;
+            white-space: nowrap;
         }
-        
-        .btn-primary {
-            background: #ff5555;
-            color: white;
-        }
-        
-        .btn-primary:hover {
-            background: #dd4444;
-        }
-        
-        .btn-secondary {
-            background: #555;
-            color: #ccc;
-        }
-        
-        .btn-secondary:hover {
-            background: #666;
-        }
-        
-        .btn:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-        
-        .status-bar {
-            background: #222222;
-            border-radius: 6px;
-            padding: 8px 12px;
-            border: 1px solid #555;
-            margin-bottom: 10px;
-        }
-        
-        .status-bar h3 {
-            color: #ff5555;
-            margin-bottom: 6px;
-            font-size: 11px;
-        }
-        
-        .status-items {
-            display: flex;
-            gap: 10px;
-            flex-wrap: wrap;
-            font-size: 10px;
-        }
-        
-        .status-item {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-        }
-        
-        .status-item i {
-            color: #ddd;
-        }
-        
-        .status-item.error i {
-            color: #ff5555;
-        }
-        
-        .loading-spinner {
-            width: 16px;
-            height: 16px;
-            border: 2px solid #0f3460;
-            border-top: 2px solid #e94560;
+        .btn-primary { background: var(--accent); color: #fff; }
+        .btn-primary:hover:not(:disabled) { background: #dd4444; }
+        .btn-secondary { background: #4a4a4a; color: #ddd; }
+        .btn-secondary:hover:not(:disabled) { background: #5a5a5a; }
+        .btn-secondary.active { background: #6a3a3a; }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+        .spinner {
+            width: 12px; height: 12px;
+            border: 2px solid #555;
+            border-top-color: var(--accent);
             border-radius: 50%;
-            animation: spin 1s linear infinite;
+            animation: spin 0.8s linear infinite;
         }
-        
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
-        
-        .export-section {
-            background: #222222;
-            border-radius: 6px;
-            padding: 10px;
-            border: 1px solid #555;
-            margin-bottom: 10px;
-        }
-        
-        .export-section h2 {
-            color: #ff5555;
-            margin-bottom: 8px;
-            font-size: 14px;
-        }
-        
-        .export-options {
-            display: flex;
-            gap: 8px;
-            align-items: center;
-            margin-bottom: 8px;
-        }
-        
-        .radio-group {
-            display: flex;
-            gap: 8px;
-            align-items: center;
-        }
-        
-        .radio-option {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            cursor: pointer;
-        }
-        
-        .radio-option input[type="radio"] {
-            accent-color: #ff5555;
-        }
-        
-        .radio-option label {
-            color: #ccc;
-            font-size: 11px;
-            cursor: pointer;
-        }
-        
-        .download-link {
-            color: #4ade80;
-            text-decoration: none;
-            font-size: 11px;
-            word-break: break-all;
-        }
-        
-        .download-link:hover {
-            text-decoration: underline;
-        }
-        
-        @media (max-width: 768px) {
-            .container {
-                padding: 10px;
-            }
-            
-            .params-grid {
-                grid-template-columns: 1fr;
-            }
-            
-            .file-upload-box {
-                flex-direction: column;
-            }
-        }
+        @keyframes spin { to { transform: rotate(360deg); } }
     </style>
 </head>
 <body>
-    <div class="header">
+    <header class="header">
         <h1>🗺️ GPX Route Creator</h1>
-        <p>Convert GPX tracks to 3D printable relief models with interactive visualization</p>
-    </div>
-    
-    <div class="container">
-        <div class="top-row">
-        <!-- File Upload Section -->
-        <div class="file-upload-section">
-            <h2>Input Files</h2>
-            <div class="file-upload-simple">
-                <div class="file-input">
-                    <button class="btn btn-secondary" onclick="document.getElementById('gpx-upload').click()">GPX</button>
-                    <input type="text" id="gpx-text" placeholder="No GPX file selected" readonly>
-                    <input type="file" id="gpx-upload" accept=".gpx" style="display:none" onchange="handleFileSelect(this, 'gpx')">
-                </div>
-                <div class="file-input">
-                    <button class="btn btn-secondary" onclick="document.getElementById('dem-upload').click()">DEM</button>
-                    <input type="text" id="dem-text" placeholder="No DEM file selected" readonly>
-                    <input type="file" id="dem-upload" accept=".tif,.tiff" style="display:none" onchange="handleFileSelect(this, 'dem')">
-                </div>
-            </div>
+        <p>Convert GPX tracks to 3D printable relief models</p>
+    </header>
+
+    <div class="top-bar">
+        <button class="btn btn-secondary" id="toggle-side" title="Show/hide parameters">☰ Parameters</button>
+        <div class="divider"></div>
+        <div class="file-input">
+            <button class="btn btn-secondary" onclick="document.getElementById('gpx-upload').click()">📁 GPX</button>
+            <span class="file-name" id="gpx-name">No GPX file selected</span>
+            <input type="file" id="gpx-upload" accept=".gpx" hidden>
         </div>
-        
-        <!-- Parameters Section -->
-        <div class="parameters-section">
-            <h2>Parameters</h2>
-            <div class="params-grid">
-                <div class="param-group">
-                    <label for="max-dimension">Max Dimension (mm)</label>
-                    <span class="value-display" id="max-dimension-value">300.0</span>
-                    <input type="range" id="max-dimension" min="50" max="1000" step="10" value="300">
-                </div>
-                
-                <div class="param-group">
-                    <label for="margin">Margin (km)</label>
-                    <span class="value-display" id="margin-value">10.0</span>
-                    <input type="range" id="margin" min="0" max="50" step="1" value="10">
-                </div>
-                
-                <div class="param-group">
-                    <label for="base">Base (mm)</label>
-                    <span class="value-display" id="base-value">4.0</span>
-                    <input type="range" id="base" min="1" max="20" step="0.5" value="4">
-                </div>
-                
-                <div class="param-group">
-                    <label for="relief">Relief (mm)</label>
-                    <span class="value-display" id="relief-value">12.0</span>
-                    <input type="range" id="relief" min="1" max="50" step="1" value="12">
-                </div>
-                
-                <div class="param-group">
-                    <label for="vertical-exag">Vert Exag</label>
-                    <span class="value-display" id="vertical-exag-value">1.5</span>
-                    <input type="range" id="vertical-exag" min="1" max="5" step="0.1" value="1.5">
-                </div>
-                
-                <div class="param-group">
-                    <label for="sea-level">Sea Level (m)</label>
-                    <span class="value-display" id="sea-level-value">0.0</span>
-                    <input type="range" id="sea-level" min="-100" max="100" step="1" value="0">
-                </div>
-                
-                <div class="param-group">
-                    <label for="route-width">Route Width (mm)</label>
-                    <span class="value-display" id="route-width-value">1.2</span>
-                    <input type="range" id="route-width" min="0.1" max="5" step="0.1" value="1.2">
-                </div>
-                
-                <div class="param-group">
-                    <label for="route-height">Route Height (mm)</label>
-                    <span class="value-display" id="route-height-value">1.0</span>
-                    <input type="range" id="route-height" min="0.1" max="5" step="0.1" value="1.0">
-                </div>
-                
-                <div class="param-group">
-                    <label for="grid-resolution">Grid Res</label>
-                    <span class="value-display" id="grid-resolution-value">700</span>
-                    <input type="range" id="grid-resolution" min="100" max="1000" step="50" value="700">
-                </div>
-            </div>
+        <div class="file-input">
+            <button class="btn btn-secondary" onclick="document.getElementById('dem-upload').click()">🗺️ DEM</button>
+            <span class="file-name" id="dem-name">No DEM file selected</span>
+            <input type="file" id="dem-upload" accept=".tif,.tiff" hidden>
         </div>
-        
-        <!-- Visualization Section -->
-        <div class="visualization-section">
-            <h2>🎨 3D Visualization</h2>
-            <div class="canvas-container">
-                <canvas id="model-canvas"></canvas>
-            </div>
-            <div class="controls">
-                <button class="btn btn-secondary" id="reset-view" disabled>
-                    <span>🔄 Reset View</span>
-                </button>
-                <button class="btn btn-secondary" id="toggle-wireframe">
-                    <span>🔗 Wireframe</span>
-                </button>
-            </div>
-        </div>
-        
-        <!-- Export Section -->
-        <div class="export-section">
-            <h2>💾 Export</h2>
-            <div class="export-options">
-                <div class="radio-group">
-                    <div class="radio-option">
-                        <input type="radio" id="export-low" name="export-res" value="low" checked>
-                        <label for="export-low">Low Res (Fast)</label>
-                    </div>
-                    <div class="radio-option">
-                        <input type="radio" id="export-high" name="export-res" value="high">
-                        <label for="export-high">High Res (Quality)</label>
-                    </div>
-                </div>
-            </div>
-            <button class="btn btn-primary" id="export-btn" disabled>
-                <span>📥 Export STL</span>
-            </button>
-            <div id="download-link-container" style="margin-top: 15px;"></div>
-        </div>
-        
-        <!-- Status Bar -->
-        <div class="status-bar">
-            <h3>📊 Status</h3>
-            <div class="status-items">
-                <div class="status-item" id="status-gpx">
-                    <i>❌</i>
-                    <span>GPX: Not loaded</span>
-                </div>
-                <div class="status-item" id="status-dem">
-                    <i>❌</i>
-                    <span>DEM: Not loaded</span>
-                </div>
-                <div class="status-item" id="status-processing">
-                    <i>✓</i>
-                    <span>Ready</span>
-                </div>
-                <div class="status-item" id="status-mesh">
-                    <i>❌</i>
-                    <span>Mesh: Not generated</span>
-                </div>
-            </div>
+        <div class="status-row">
+            <div class="chip" id="chip-gpx"><span class="dot"></span><span>GPX</span></div>
+            <div class="chip" id="chip-dem"><span class="dot"></span><span>DEM</span></div>
+            <div class="chip" id="chip-preview"><span class="dot"></span><span>Waiting for files</span></div>
         </div>
     </div>
-    
-    <!-- Three.js Library -->
+
+    <aside class="side-panel">
+        <h2>🎛️ Parameters</h2>
+        <div id="params"></div>
+    </aside>
+
+    <main class="view" id="view">
+        <canvas id="model-canvas"></canvas>
+        <div class="view-overlay" id="view-overlay">Load a GPX track and a DEM (GeoTIFF) to see the 3D preview.</div>
+        <div class="view-busy" id="view-busy"><span class="spinner"></span><span>Updating preview…</span></div>
+        <div class="view-toolbar">
+            <button class="btn btn-secondary" id="reset-view" disabled>🔄 Reset view</button>
+            <button class="btn btn-secondary" id="toggle-wireframe" disabled>🔗 Wireframe</button>
+        </div>
+        <div class="view-info" id="view-info" hidden></div>
+    </main>
+
+    <footer class="export-bar">
+        <span class="label">💾 Export STL</span>
+        <div class="radio-group">
+            <label><input type="radio" name="export-res" value="low"> Low res (preview grid)</label>
+            <label><input type="radio" name="export-res" value="high" checked> High res (export grid)</label>
+        </div>
+        <button class="btn btn-primary" id="export-btn" disabled>📥 Export STL</button>
+        <span id="export-result"></span>
+    </footer>
+
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-    
     <script>
-        // Global state
-        let scene, camera, renderer, mesh, controls;
-        let wireframeMesh = null;
-        let isWireframe = false;
-        let processingTimeout = null;
-        
-        // Initialize Three.js scene
-        function initScene() {
-            scene = new THREE.Scene();
-            scene.background = new THREE.Color(0x0a0a14);
-            
-            // Lighting
-            const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
-            scene.add(ambientLight);
-            
-            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-            directionalLight.position.set(1, 1, 1);
-            scene.add(directionalLight);
-            
-            const directionalLight2 = new THREE.DirectionalLight(0xffffff, 0.3);
-            directionalLight2.position.set(-1, -1, -1);
-            scene.add(directionalLight2);
-            
-            // Camera
-            const container = document.getElementById('model-canvas').parentElement;
-            camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
-            camera.position.set(0, 0, 5);
-            
-            // Renderer
-            renderer = new THREE.WebGLRenderer({ antialias: true, canvas: document.getElementById('model-canvas') });
-            renderer.setSize(container.clientWidth, container.clientHeight);
-            renderer.setPixelRatio(window.devicePixelRatio);
-            
-            // Controls
-            controls = new THREE.OrbitControls(camera, renderer.domElement);
-            controls.enableDamping = true;
-            controls.dampingFactor = 0.05;
-            
-            // Handle resize
-            window.addEventListener('resize', () => {
-                camera.aspect = container.clientWidth / container.clientHeight;
-                camera.updateProjectionMatrix();
-                renderer.setSize(container.clientWidth, container.clientHeight);
-            });
-            
-            // Animation loop
-            function animate() {
-                requestAnimationFrame(animate);
-                controls.update();
-                renderer.render(scene, camera);
-            }
-            animate();
-        }
-        
-        // Update mesh in scene
-        function updateMesh(vertices, faces) {
-            // Remove old mesh
-            if (mesh) {
-                scene.remove(mesh);
-                if (wireframeMesh) {
-                    scene.remove(wireframeMesh);
-                }
-            }
-            
-            if (!vertices || vertices.length === 0) {
-                mesh = null;
-                wireframeMesh = null;
-                return;
-            }
-            
-            // Create geometry
-            const geometry = new THREE.BufferGeometry();
-            const verticesArray = new Float32Array(vertices.flat());
-            geometry.setAttribute('position', new THREE.BufferAttribute(verticesArray, 3));
-            
-            // Create faces
-            const facesArray = new Uint16Array(faces.flat());
-            geometry.setIndex(facesArray);
-            
-            // Compute vertex normals for proper lighting
-            geometry.computeVertexNormals();
-            
-            // Create material
-            const material = new THREE.MeshStandardMaterial({
-                color: 0x4ade80,
-                side: THREE.DoubleSide,
-                flatShading: false
-            });
-            
-            // Create mesh
-            mesh = new THREE.Mesh(geometry, material);
-            scene.add(mesh);
-            
-            // Create wireframe
-            const wireframeMaterial = new THREE.MeshBasicMaterial({
-                color: 0x0f3460,
-                wireframe: true,
-                transparent: true,
-                opacity: 0.3
-            });
-            wireframeMesh = new THREE.Mesh(geometry, wireframeMaterial);
-            if (isWireframe) {
-                scene.add(wireframeMesh);
-            }
-            
-            // Center and scale mesh
-            geometry.computeBoundingSphere();
-            const center = geometry.boundingSphere.center;
-            mesh.position.set(-center.x, -center.y, -center.z);
-            wireframeMesh.position.set(-center.x, -center.y, -center.z);
-            
-            // Fit camera to mesh
-            const size = geometry.boundingSphere.radius * 1.5;
-            camera.position.set(size, size, size);
-            controls.target.set(0, 0, 0);
-            controls.update();
-        }
-        
-        // Toggle wireframe
-        document.getElementById('toggle-wireframe').addEventListener('click', () => {
-            isWireframe = !isWireframe;
-            if (wireframeMesh) {
-                if (isWireframe) {
-                    scene.add(wireframeMesh);
-                } else {
-                    scene.remove(wireframeMesh);
-                }
-            }
-        });
-        
-        // Reset view
-        document.getElementById('reset-view').addEventListener('click', () => {
-            if (mesh && mesh.geometry.boundingSphere) {
-                const size = mesh.geometry.boundingSphere.radius * 1.5;
-                camera.position.set(size, size, size);
-                controls.target.set(0, 0, 0);
-                controls.update();
-            }
-        });
-        
-        // File upload handlers
-        function setupFileUploads() {
-            const gpxUpload = document.getElementById('gpx-upload');
-            const demUpload = document.getElementById('dem-upload');
-            const gpxBox = document.getElementById('gpx-box');
-            const demBox = document.getElementById('dem-box');
-            const gpxName = document.getElementById('gpx-name');
-            const demName = document.getElementById('dem-name');
-            
-            // Drag and drop
-            [gpxBox, demBox].forEach(box => {
-                box.addEventListener('dragover', (e) => {
-                    e.preventDefault();
-                    box.classList.add('drag-over');
+    if (typeof THREE === 'undefined' || typeof THREE.OrbitControls === 'undefined') {
+        document.getElementById('view-overlay').textContent =
+            'Three.js could not be loaded from the CDN. Check your internet connection and reload.';
+        document.getElementById('view-overlay').classList.add('error');
+        throw new Error('Three.js not loaded');
+    }
+
+    // ---------- Parameters ----------
+    const PARAM_SECTIONS = [
+        { title: 'Model', params: [
+            { key: 'max_dimension_mm', label: 'Max dimension', unit: 'mm', min: 50, max: 1000, step: 10, dec: 0 },
+            { key: 'margin_km', label: 'Margin', unit: 'km', min: 0, max: 50, step: 0.5, dec: 1 },
+            { key: 'base_mm', label: 'Base thickness', unit: 'mm', min: 1, max: 20, step: 0.5, dec: 1 },
+        ]},
+        { title: 'Relief', params: [
+            { key: 'relief_mm', label: 'Relief', unit: 'mm', min: 1, max: 50, step: 1, dec: 0 },
+            { key: 'vertical_exaggeration', label: 'Vertical exaggeration', unit: '×', min: 1, max: 5, step: 0.1, dec: 1 },
+            { key: 'sea_level_m', label: 'Sea level', unit: 'm', min: -100, max: 100, step: 1, dec: 0 },
+        ]},
+        { title: 'Route', params: [
+            { key: 'route_width_mm', label: 'Route width', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
+            { key: 'route_height_mm', label: 'Route height', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
+            { key: 'route_sample_step_m', label: 'Route sample step', unit: 'm', min: 10, max: 500, step: 10, dec: 0 },
+        ]},
+        { title: 'Export resolution', params: [
+            { key: 'max_grid', label: 'Export grid', unit: 'cells', min: 100, max: 1500, step: 50, dec: 0,
+              hint: 'Used by High res export only. The preview uses a coarse grid for speed.' },
+        ]},
+    ];
+
+    const sliders = {};
+    let paramTimer = null;
+    const pendingParams = {};
+
+    function buildParams() {
+        const root = document.getElementById('params');
+        for (const section of PARAM_SECTIONS) {
+            const sec = document.createElement('div');
+            sec.className = 'param-section';
+            sec.innerHTML = `<h3>${section.title}</h3>`;
+            for (const p of section.params) {
+                const el = document.createElement('div');
+                el.className = 'param';
+                el.innerHTML = `
+                    <div class="param-head">
+                        <label for="p-${p.key}">${p.label}</label>
+                        <span class="value" id="v-${p.key}"></span>
+                    </div>
+                    <input type="range" id="p-${p.key}" min="${p.min}" max="${p.max}" step="${p.step}">
+                    ${p.hint ? `<div class="param-hint">${p.hint}</div>` : ''}`;
+                sec.appendChild(el);
+                const input = el.querySelector('input');
+                const valueEl = el.querySelector('.value');
+                const show = () => { valueEl.textContent = `${parseFloat(input.value).toFixed(p.dec)} ${p.unit}`; };
+                input.addEventListener('input', () => {
+                    show();
+                    pendingParams[p.key] = input.value;
+                    clearTimeout(paramTimer);
+                    paramTimer = setTimeout(sendParams, 200);
                 });
-                
-                box.addEventListener('dragleave', () => {
-                    box.classList.remove('drag-over');
-                });
-                
-                box.addEventListener('drop', (e) => {
-                    e.preventDefault();
-                    box.classList.remove('drag-over');
-                    
-                    const files = e.dataTransfer.files;
-                    if (files.length > 0) {
-                        const file = files[0];
-                        const inputId = box.id.replace('-box', '-upload');
-                        const input = document.getElementById(inputId);
-                        const nameId = box.id.replace('-box', '-name');
-                        const nameEl = document.getElementById(nameId);
-                        
-                        if (inputId === 'gpx-upload' && file.name.endsWith('.gpx')) {
-                            handleFileUpload(file, input, nameEl, 'gpx');
-                        } else if (inputId === 'dem-upload' && (file.name.endsWith('.tif') || file.name.endsWith('.tiff'))) {
-                            handleFileUpload(file, input, nameEl, 'dem');
-                        }
-                    }
-                });
-            });
-            
-            // Click to upload
-            gpxUpload.addEventListener('change', () => handleFileChange(gpxUpload, gpxName, 'gpx'));
-            demUpload.addEventListener('change', () => handleFileChange(demUpload, demName, 'dem'));
+                sliders[p.key] = { input, show };
+            }
+            root.appendChild(sec);
         }
-        
-        function handleFileUpload(file, input, nameEl, type) {
-            // For now, just update the display
-            // Actual upload will be handled by the form
-            nameEl.textContent = file.name;
-            updateStatus(type, true, file.name);
-        }
-        
-        function handleFileSelect(input, type) {
-            if (input.files.length > 0) {
-                const file = input.files[0];
-                const textId = type + '-text';
-                document.getElementById(textId).value = file.name;
-                updateStatus(type, true, file.name);
-                
-                // Upload the file
-                uploadFile(file, type);
+    }
+
+    function applyServerParams(params) {
+        for (const [key, s] of Object.entries(sliders)) {
+            if (params[key] !== undefined && pendingParams[key] === undefined) {
+                s.input.value = params[key];
+                s.show();
             }
         }
-        
-        function uploadFile(file, type) {
-            const formData = new FormData();
-            formData.append(type, file);
-            
-            fetch(`/api/upload?type=${type}`, {
-                method: 'POST',
-                body: formData
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.status === 'ok') {
-                    console.log(`${type.toUpperCase()} uploaded:`, data.file);
-                    updateStatus(type, true, file.name);
-                    
-                    // Check if both files are uploaded
-                    checkFilesAndProcess();
-                }
-            })
-            .catch(error => {
-                console.error('Upload error:', error);
-                updateStatus(type, false, 'Upload failed');
-            });
+    }
+
+    function sendParams() {
+        const qs = new URLSearchParams(pendingParams).toString();
+        for (const k of Object.keys(pendingParams)) delete pendingParams[k];
+        fetch(`/api/update_params?${qs}`).catch(err => console.error('Parameter update failed', err));
+    }
+
+    // ---------- 3D viewer ----------
+    const view = document.getElementById('view');
+    const canvas = document.getElementById('model-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setClearColor(0x15151f);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 10000);
+    const controls = new THREE.OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 0.3));
+    // Low north-west sun, as in cartographic hillshading
+    const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+    sun.position.set(-1, 0.9, -0.5);
+    scene.add(sun);
+
+    const model = new THREE.Group();
+    model.rotation.x = -Math.PI / 2;  // model is Z-up, three.js is Y-up
+    scene.add(model);
+
+    const terrainMat = new THREE.MeshStandardMaterial({ color: 0xcdbfa8, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+    const routeMat = new THREE.MeshStandardMaterial({ color: 0xff4040, roughness: 0.6, metalness: 0 });
+    const wireMat = new THREE.MeshBasicMaterial({ color: 0x223355, wireframe: true, transparent: true, opacity: 0.35 });
+
+    let terrainMesh = null, routeMesh = null, wireMesh = null, grid = null;
+    let showWire = false;
+    let fittedSize = 0;
+    let shownVersion = 0;
+
+    function resize() {
+        const w = view.clientWidth, h = view.clientHeight;
+        if (!w || !h) return;
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+    }
+    new ResizeObserver(resize).observe(view);
+    resize();
+
+    (function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene, camera);
+    })();
+
+    function makeGeometry(data) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(data.vertices, 3));
+        g.setIndex(new THREE.BufferAttribute(new Uint32Array(data.faces), 1));
+        g.computeVertexNormals();
+        return g;
+    }
+
+    function disposeMesh(m) {
+        if (!m) return;
+        model.remove(m);
+        if (m !== wireMesh) m.geometry.dispose();
+    }
+
+    function setModel(data) {
+        disposeMesh(wireMesh); disposeMesh(terrainMesh); disposeMesh(routeMesh);
+        terrainMesh = routeMesh = wireMesh = null;
+
+        const terrainGeo = makeGeometry(data.terrain);
+        terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+        wireMesh = new THREE.Mesh(terrainGeo, wireMat);
+        wireMesh.visible = showWire;
+        model.add(terrainMesh, wireMesh);
+        if (data.route) {
+            routeMesh = new THREE.Mesh(makeGeometry(data.route), routeMat);
+            model.add(routeMesh);
         }
-        
-        function checkFilesAndProcess() {
-            // Check if both files are uploaded
-            const gpxText = document.getElementById('gpx-text').value;
-            const demText = document.getElementById('dem-text').value;
-            
-            if (gpxText && gpxText !== 'No GPX file selected' &&
-                demText && demText !== 'No DEM file selected') {
-                updateStatus('processing', true, 'Processing...');
-                updateStatus('mesh', false, 'Generating preview...');
-                
-                // Trigger processing on server
-                fetch('/api/process?low_res=true')
-                .then(response => response.json())
-                .then(data => {
-                    if (data.status === 'ok') {
-                        updateStatus('processing', false, 'Ready');
-                        updateStatus('mesh', true, 'Preview generated');
-                        document.getElementById('export-btn').disabled = false;
-                        document.getElementById('reset-view').disabled = false;
-                        
-                        // Start polling for mesh data
-                        pollForMesh();
-                    } else {
-                        updateStatus('processing', false, 'Error: ' + (data.error || 'Unknown'));
-                    }
+
+        // Centre the footprint on the origin, base sitting on y=0
+        const [w, h] = data.dimensions;
+        model.position.set(-w / 2, 0, h / 2);
+
+        const size = Math.max(w, h);
+        if (grid) { scene.remove(grid); grid.geometry.dispose(); }
+        grid = new THREE.GridHelper(size * 1.4, 14, 0x3a3a4a, 0x2a2a36);
+        grid.position.y = -0.01;
+        scene.add(grid);
+
+        // Refit only on first load or when the model size changes a lot, so the user's view is kept
+        if (!fittedSize || size / fittedSize > 1.3 || size / fittedSize < 0.77) fitCamera(size);
+    }
+
+    function fitCamera(size) {
+        fittedSize = size;
+        camera.near = size / 500;
+        camera.far = size * 50;
+        camera.updateProjectionMatrix();
+        camera.position.set(0, size * 0.75, size * 0.95);
+        controls.target.set(0, 0, 0);
+        controls.update();
+    }
+
+    document.getElementById('reset-view').addEventListener('click', () => { if (fittedSize) fitCamera(fittedSize); });
+    document.getElementById('toggle-wireframe').addEventListener('click', e => {
+        showWire = !showWire;
+        if (wireMesh) wireMesh.visible = showWire;
+        e.currentTarget.classList.toggle('active', showWire);
+    });
+    document.getElementById('toggle-side').addEventListener('click', () => {
+        document.body.classList.toggle('side-collapsed');
+    });
+
+    // ---------- Files ----------
+    const upload = { gpx: null, dem: null };  // null | 'uploading' | error message
+
+    for (const kind of ['gpx', 'dem']) {
+        document.getElementById(`${kind}-upload`).addEventListener('change', e => {
+            const file = e.target.files[0];
+            if (!file) return;
+            upload[kind] = 'uploading';
+            const form = new FormData();
+            form.append(kind, file);
+            fetch('/api/upload', { method: 'POST', body: form })
+                .then(r => r.json())
+                .then(d => {
+                    if (d.status !== 'ok') throw new Error(d.error || 'upload failed');
+                    upload[kind] = null;
                 })
-                .catch(error => {
-                    console.error('Process error:', error);
-                    updateStatus('processing', false, 'Error');
-                });
-            }
-        }
-        
-        function updateStatus(type, success, message) {
-            const statusEl = document.getElementById(`status-${type}`);
-            const icon = statusEl.querySelector('i');
-            const span = statusEl.querySelector('span');
-            
-            if (success) {
-                icon.innerHTML = '✓';
-                icon.style.color = '#4ade80';
-            } else {
-                icon.innerHTML = '❌';
-                icon.style.color = '#e94560';
-            }
-            span.textContent = `${type.charAt(0).toUpperCase() + type.slice(1)}: ${message}`;
-        }
-        
-        // Parameter sliders
-        function setupSliders() {
-            const sliders = [
-                { id: 'max-dimension', valueId: 'max-dimension-value', param: 'max_dimension_mm', factor: 1, decimals: 0 },
-                { id: 'margin', valueId: 'margin-value', param: 'margin_km', factor: 1, decimals: 1 },
-                { id: 'base', valueId: 'base-value', param: 'base_mm', factor: 1, decimals: 1 },
-                { id: 'relief', valueId: 'relief-value', param: 'relief_mm', factor: 1, decimals: 0 },
-                { id: 'vertical-exag', valueId: 'vertical-exag-value', param: 'vertical_exaggeration', factor: 1, decimals: 1 },
-                { id: 'sea-level', valueId: 'sea-level-value', param: 'sea_level_m', factor: 1, decimals: 0 },
-                { id: 'route-width', valueId: 'route-width-value', param: 'route_width_mm', factor: 1, decimals: 1 },
-                { id: 'route-height', valueId: 'route-height-value', param: 'route_height_mm', factor: 1, decimals: 1 },
-                { id: 'grid-resolution', valueId: 'grid-resolution-value', param: 'max_grid', factor: 1, decimals: 0 }
-            ];
-            
-            sliders.forEach(({ id, valueId, param, factor, decimals }) => {
-                const slider = document.getElementById(id);
-                const valueDisplay = document.getElementById(valueId);
-                
-                // Set initial value
-                valueDisplay.textContent = parseFloat(slider.value).toFixed(decimals);
-                
-                slider.addEventListener('input', () => {
-                    const value = parseFloat(slider.value) * factor;
-                    valueDisplay.textContent = value.toFixed(decimals);
-                    
-                    // Debounce updates
-                    clearTimeout(processingTimeout);
-                    processingTimeout = setTimeout(() => {
-                        updateParam(param, value);
-                    }, 300);
-                });
-            });
-        }
-        
-        function updateParam(param, value) {
-            // Update the parameter on server
-            fetch(`/api/update_params?${param}=${value}`)
-            .then(response => response.json())
-            .then(data => {
-                console.log('Parameter updated:', param, value);
-                
-                // Trigger reprocessing for preview
-                const gpxText = document.getElementById('gpx-text').value;
-                const demText = document.getElementById('dem-text').value;
-                
-                if (gpxText && gpxText !== 'No GPX file selected' &&
-                    demText && demText !== 'No DEM file selected') {
-                    updateStatus('processing', true, 'Updating preview...');
-                    
-                    fetch('/api/process?low_res=true')
-                    .then(response => response.json())
-                    .then(data => {
-                        updateStatus('processing', false, 'Ready');
-                        if (data.status === 'ok') {
-                            // Mesh will be polled automatically
-                        }
-                    })
-                    .catch(error => {
-                        console.error('Update error:', error);
-                        updateStatus('processing', false, 'Error');
-                    });
-                }
-            })
-            .catch(error => {
-                console.error('Parameter update error:', error);
-            });
-        }
-        
-        // Export button
-        document.getElementById('export-btn').addEventListener('click', () => {
-            const resolution = document.querySelector('input[name="export-res"]:checked').value;
-            
-            // In a real implementation, this would trigger high-res export
-            // For now, just show a message
-            const container = document.getElementById('download-link-container');
-            container.innerHTML = '<span style="color: #4ade80;">Exporting with ' + 
-                (resolution === 'high' ? 'High' : 'Low') + ' resolution...</span>';
-            
-            setTimeout(() => {
-                container.innerHTML = '<a href="/stl_exports/output.stl" class="download-link" download>📥 Download STL File</a>';
-            }, 1500);
+                .catch(err => { upload[kind] = `upload failed (${err.message})`; })
+                .finally(() => { e.target.value = ''; });
         });
-        
-        // Initialize everything
-        initScene();
-        setupFileUploads();
-        setupSliders();
-        
-        // Poll for mesh updates
-        function pollForMesh() {
-            if (document.getElementById('gpx-text').value && document.getElementById('dem-text').value) {
-                fetch('/api/mesh')
-                .then(response => response.json())
-                .then(data => {
-                    if (data.vertices && data.faces) {
-                        updateMesh(data.vertices, data.faces);
-                        updateStatus('mesh', true, 'Preview updated');
-                        document.getElementById('export-btn').disabled = false;
-                        document.getElementById('reset-view').disabled = false;
+    }
+
+    // ---------- Status polling ----------
+    function setChip(id, state, text) {
+        const el = document.getElementById(`chip-${id}`);
+        el.className = `chip ${state || ''}`;
+        el.lastElementChild.textContent = text;
+    }
+
+    function setFileName(kind, name) {
+        const el = document.getElementById(`${kind}-name`);
+        el.textContent = name || `No ${kind.toUpperCase()} file selected`;
+        el.title = name || '';
+        el.classList.toggle('loaded', !!name);
+    }
+
+    let loadingMesh = false;
+    let paramsInitialised = false;
+
+    async function poll() {
+        try {
+            const s = await (await fetch('/api/status')).json();
+            render(s);
+            if (s.mesh_version > shownVersion && !loadingMesh) {
+                loadingMesh = true;
+                try {
+                    const data = await (await fetch('/api/mesh')).json();
+                    if (data.terrain) {
+                        setModel(data);
+                        shownVersion = data.version;
                     }
-                })
-                .catch(error => {
-                    console.error('Mesh poll error:', error);
-                });
+                } finally {
+                    loadingMesh = false;
+                }
             }
-            
-            setTimeout(pollForMesh, 500);
+        } catch (err) {
+            setChip('preview', 'error', 'Server unreachable');
         }
-        
-        // Start polling
-        pollForMesh();
+        setTimeout(poll, 400);
+    }
+
+    function render(s) {
+        if (s.mesh_version === undefined) {
+            setChip('preview', 'error', 'Outdated server on this port: stop the old main.py and restart it');
+            return;
+        }
+        if (!paramsInitialised) { applyServerParams(s.params); paramsInitialised = true; }
+
+        for (const kind of ['gpx', 'dem']) {
+            const K = kind.toUpperCase();
+            setFileName(kind, s[kind]);
+            if (upload[kind] === 'uploading') setChip(kind, 'busy', `${K} uploading…`);
+            else if (upload[kind]) setChip(kind, 'error', `${K} ${upload[kind]}`);
+            else setChip(kind, s[kind] ? 'ok' : '', s[kind] ? `${K} loaded` : K);
+        }
+
+        const ready = s.gpx && s.dem;
+        const hasMesh = s.mesh_version > 0;
+        const overlay = document.getElementById('view-overlay');
+        document.getElementById('view-busy').classList.toggle('show', s.processing && hasMesh);
+
+        if (s.processing) {
+            setChip('preview', 'busy', hasMesh ? 'Updating preview…' : 'Building preview… (first run reprojects the DEM)');
+        } else if (s.error) {
+            setChip('preview', 'error', `Error: ${s.error}`);
+        } else if (hasMesh) {
+            setChip('preview', 'ok', `Preview ready (${s.preview.seconds}s)`);
+        } else {
+            setChip('preview', '', ready ? 'Ready' : 'Waiting for files');
+        }
+
+        if (!hasMesh) {
+            overlay.hidden = false;
+            overlay.classList.toggle('error', !!s.error && !s.processing);
+            overlay.textContent = s.error && !s.processing ? `Preview failed: ${s.error}`
+                : s.processing ? 'Building preview…'
+                : 'Load a GPX track and a DEM (GeoTIFF) to see the 3D preview.';
+        } else {
+            overlay.hidden = true;
+        }
+
+        const info = document.getElementById('view-info');
+        if (s.preview) {
+            info.hidden = false;
+            const [w, h] = s.preview.dimensions;
+            info.textContent = `${w.toFixed(0)} × ${h.toFixed(0)} mm · ${s.preview.faces.toLocaleString()} faces · preview grid ${s.preview_grid}`
+                + (s.error && !s.processing ? ' · showing last valid preview' : '');
+        }
+
+        document.getElementById('reset-view').disabled = !hasMesh;
+        document.getElementById('toggle-wireframe').disabled = !hasMesh;
+
+        const exp = s.export;
+        const exportBtn = document.getElementById('export-btn');
+        exportBtn.disabled = !ready || exp.state === 'running';
+        const result = document.getElementById('export-result');
+        if (exp.state === 'running') {
+            result.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Exporting ${exp.resolution} res STL…`;
+        } else if (exp.state === 'done') {
+            result.innerHTML = '';
+            const a = document.createElement('a');
+            a.href = `/api/download?file=${encodeURIComponent(exp.file)}`;
+            a.textContent = `📥 ${exp.file}`;
+            result.append(a, ` · ${exp.faces.toLocaleString()} faces · ${exp.watertight ? 'watertight' : 'NOT watertight'}`);
+        } else if (exp.state === 'error') {
+            result.innerHTML = '';
+            const span = document.createElement('span');
+            span.className = 'error';
+            span.textContent = `Export failed: ${exp.error}`;
+            result.append(span);
+        }
+    }
+
+    document.getElementById('export-btn').addEventListener('click', () => {
+        const res = document.querySelector('input[name="export-res"]:checked').value;
+        fetch(`/api/export?resolution=${res}`).catch(err => console.error('Export failed', err));
+    });
+
+    buildParams();
+    poll();
     </script>
 </body>
 </html>
