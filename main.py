@@ -10,8 +10,8 @@ import sys
 import webbrowser
 from pathlib import Path
 
-# Add web directory to path
-sys.path.insert(0, str(Path(__file__).parent / "web"))
+# Add parent directory to path so web.server can import from parent
+sys.path.insert(0, str(Path(__file__).parent))
 
 # Import and run the web server
 from web.server import run_server
