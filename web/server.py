@@ -116,7 +116,6 @@ def build_model(gpx_path, dem_path, params, max_grid):
     """
     import numpy as np
     import rasterio
-    from pyproj import CRS, Transformer
     from scipy.interpolate import RegularGridInterpolator
 
     from modules.gpx_importer import load_gpx, project_track, resample_line
@@ -129,27 +128,7 @@ def build_model(gpx_path, dem_path, params, max_grid):
 
     lonlat = load_gpx(gpx_path)
 
-    with rasterio.open(dem_path) as src:
-        dem_crs = src.crs
-        dem_bounds = src.bounds
-
-    # DEM must cover the track plus margin
-    margin_deg = params['margin_km'] / 111.0
-    gpx_min_lon, gpx_min_lat = lonlat.min(axis=0) - margin_deg
-    gpx_max_lon, gpx_max_lat = lonlat.max(axis=0) + margin_deg
-
-    if not CRS(dem_crs).is_geographic:
-        transformer = Transformer.from_crs(dem_crs, "EPSG:4326", always_xy=True)
-        dem_min_lon, dem_min_lat = transformer.transform(dem_bounds.left, dem_bounds.bottom)
-        dem_max_lon, dem_max_lat = transformer.transform(dem_bounds.right, dem_bounds.top)
-    else:
-        dem_min_lon, dem_min_lat = dem_bounds.left, dem_bounds.bottom
-        dem_max_lon, dem_max_lat = dem_bounds.right, dem_bounds.top
-
-    if (gpx_min_lon < dem_min_lon or gpx_max_lon > dem_max_lon or
-            gpx_min_lat < dem_min_lat or gpx_max_lat > dem_max_lat):
-        raise ValueError("DEM does not cover the GPX track area with the specified margin")
-
+    # Areas the DEM does not cover (nodata or outside its extent) get altitude 0
     dem_path, target_crs = _metric_dem(dem_path, lonlat)
     with rasterio.open(dem_path) as src:
         dem_m = src.bounds
@@ -177,14 +156,10 @@ def build_model(gpx_path, dem_path, params, max_grid):
     if not round_shape:
         bounds = compute_bounds(xy, params['margin_km'], inner_w / inner_h)
 
-    if (bounds[0] < dem_m.left or bounds[1] < dem_m.bottom or
-            bounds[2] > dem_m.right or bounds[3] > dem_m.top):
-        raise ValueError("GPX track with margin exceeds DEM coverage")
-
     cols, rows = compute_grid_dimensions(bounds, inner_w, inner_h, int(max_grid))
-    dem, _, nodata_mask = read_dem_reprojected(dem_path, target_crs, bounds, cols, rows)
+    dem, _, _ = read_dem_reprojected(dem_path, target_crs, bounds, cols, rows)
 
-    sea_mask = (dem <= params['sea_level_m']) | nodata_mask
+    sea_mask = dem <= params['sea_level_m']
     land = dem[~sea_mask]
     if land.size == 0:
         raise ValueError("No land elevations found")

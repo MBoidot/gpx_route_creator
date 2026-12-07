@@ -9,7 +9,6 @@
 
 const Relief = (() => {
     const FRAME_OVERLAP_MM = 0.5;      // frame reaches over the terrain edge so the slicer can merge them
-    const MAX_NODATA_FRACTION = 0.15;  // parameter.py MAX_NODATA_PERCENTAGE
     const WGS84 = '+proj=longlat +datum=WGS84 +no_defs';
 
     // ---------- Coordinates ----------
@@ -98,27 +97,6 @@ const Relief = (() => {
             }
             return wsum > 1e-9 ? sum / wsum : NaN;
         };
-    }
-
-    /** Replace NaN cells with the nearest valid value (breadth-first, 8-connected). */
-    function fillNearest(values, cols, rows) {
-        const queue = new Int32Array(values.length);
-        let head = 0, tail = 0;
-        for (let k = 0; k < values.length; k++) if (values[k] === values[k]) queue[tail++] = k;
-        while (head < tail) {
-            const k = queue[head++];
-            const r = (k / cols) | 0, c = k - r * cols;
-            for (let dr = -1; dr <= 1; dr++) {
-                const rr = r + dr;
-                if (rr < 0 || rr >= rows) continue;
-                for (let dc = -1; dc <= 1; dc++) {
-                    const cc = c + dc;
-                    if (cc < 0 || cc >= cols) continue;
-                    const kk = rr * cols + cc;
-                    if (values[kk] !== values[kk]) { values[kk] = values[k]; queue[tail++] = kk; }
-                }
-            }
-        }
     }
 
     /** Linear-interpolated percentile, like numpy.percentile. */
@@ -324,21 +302,7 @@ const Relief = (() => {
     function buildModel(lonlat, dem, params, maxGrid) {
         const geographic = /\+proj=longlat\b/.test(dem.crs);
         const llToDem = converter(WGS84, dem.crs);
-        const demToLl = converter(dem.crs, WGS84);
         const n = lonlat.length / 2;
-
-        // DEM must cover the track plus margin
-        const marginDeg = params.margin_km / 111.0;
-        let gx0 = Infinity, gy0 = Infinity, gx1 = -Infinity, gy1 = -Infinity;
-        for (let i = 0; i < n; i++) {
-            gx0 = Math.min(gx0, lonlat[2 * i]); gx1 = Math.max(gx1, lonlat[2 * i]);
-            gy0 = Math.min(gy0, lonlat[2 * i + 1]); gy1 = Math.max(gy1, lonlat[2 * i + 1]);
-        }
-        const [dLon0, dLat0] = demToLl([dem.bounds.left, dem.bounds.bottom]);
-        const [dLon1, dLat1] = demToLl([dem.bounds.right, dem.bounds.top]);
-        if (gx0 - marginDeg < dLon0 || gx1 + marginDeg > dLon1 || gy0 - marginDeg < dLat0 || gy1 + marginDeg > dLat1) {
-            throw new Error('DEM does not cover the GPX track area with the specified margin');
-        }
 
         // Metric CRS: the DEM's own if projected, else the local UTM zone
         const target = geographic ? localUtm(lonlat) : dem.crs;
@@ -379,40 +343,26 @@ const Relief = (() => {
         if (Math.min(innerW, innerH) < 10) throw new Error('Frame is too wide for the model size');
         if (!round) bounds = computeBounds(xy, params.margin_km, innerW / innerH);
 
-        if (bounds[0] < demM.left || bounds[1] < demM.bottom || bounds[2] > demM.right || bounds[3] > demM.top) {
-            throw new Error('GPX track with margin exceeds DEM coverage');
-        }
-
-        // Elevation grid; row 0 is the south edge, as in the mesh (y grows northward)
+        // Elevation grid; row 0 is the south edge, as in the mesh (y grows northward).
+        // Cells without DEM data (nodata or outside the DEM) get altitude 0.
         const [cols, rows] = gridDimensions(innerW, innerH, maxGrid);
         const sample = demSampler(dem);
         const elev = new Float64Array(rows * cols);
-        let invalid = 0;
         for (let j = 0; j < rows; j++) {
             const y = bounds[1] + (bounds[3] - bounds[1]) * j / (rows - 1);
             for (let i = 0; i < cols; i++) {
                 const x = bounds[0] + (bounds[2] - bounds[0]) * i / (cols - 1);
                 const [dx, dy] = targetToDem([x, y]);
                 const v = sample(dx, dy);
-                elev[j * cols + i] = v;
-                if (v !== v) invalid++;
+                elev[j * cols + i] = v === v ? v : 0;
             }
-        }
-        if (invalid / elev.length > MAX_NODATA_FRACTION) {
-            throw new Error(`${(100 * invalid / elev.length).toFixed(1)}% of the area has no DEM coverage. ` +
-                'Use a DEM covering the whole area (including sea).');
-        }
-        const nodataMask = new Uint8Array(elev.length);
-        if (invalid) {
-            for (let k = 0; k < elev.length; k++) nodataMask[k] = elev[k] !== elev[k] ? 1 : 0;
-            fillNearest(elev, cols, rows);
         }
 
         // Sea flattening and scaling to the model's relief
         const sea = new Uint8Array(elev.length);
         const land = [];
         for (let k = 0; k < elev.length; k++) {
-            sea[k] = nodataMask[k] || elev[k] <= params.sea_level_m ? 1 : 0;
+            sea[k] = elev[k] <= params.sea_level_m ? 1 : 0;
             if (!sea[k]) land.push(elev[k]);
         }
         if (!land.length) throw new Error('No land elevations found');

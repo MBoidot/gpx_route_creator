@@ -12,7 +12,6 @@ import rasterio
 from rasterio.enums import Resampling
 from rasterio.warp import calculate_default_transform, reproject
 from rasterio.merge import merge
-from scipy.ndimage import distance_transform_edt
 import requests
 from pathlib import Path
 import zipfile
@@ -395,18 +394,8 @@ def read_dem_reprojected(dem_path, dst_crs, bounds, width, height):
             dst_nodata=np.nan,
         )
     
-    # Remplir les petites zones sans données
-    invalid = ~np.isfinite(dst)
-    ocean_or_nodata = invalid.copy()
-    
-    if invalid.any():
-        if invalid.mean() > 0.15:
-            raise ValueError(
-                f"{invalid.mean():.1%} of the rectangle has no DEM coverage. "
-                "Use a DEM covering the whole rectangle (including sea)."
-            )
-        
-        inds = distance_transform_edt(invalid, return_distances=False, return_indices=True)
-        dst[invalid] = dst[tuple(inds[:, invalid])]
-    
-    return dst, transform, ocean_or_nodata
+    # Zones sans données (nodata ou hors de l'emprise du DEM) : altitude 0 m
+    nodata_mask = ~np.isfinite(dst)
+    dst[nodata_mask] = 0.0
+
+    return dst, transform, nodata_mask

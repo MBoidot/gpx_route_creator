@@ -37,5 +37,4 @@ DEM_CACHE_DIR = "GeoTiff"
 OUTPUT_DIR = "stl_exports"
 
 # Thresholds
-MAX_NODATA_PERCENTAGE = 0.15  # Maximum allowed percentage of missing DEM data
 MIN_TRACK_POINTS = 2  # Minimum number of points required in GPX track
