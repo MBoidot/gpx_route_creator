@@ -38,13 +38,13 @@ from parameter import (
     FRAME_WIDTH_MM,
     FRAME_HEIGHT_MM,
     MAX_GRID,
+    PREVIEW_GRID,
     OUTPUT_DIR,
 )
 from modules.mesh_builder import ROUTE_PROFILES, MODEL_SHAPES, SHELL_MODES, ROUTE_MODES
 
 UPLOAD_DIR = WEB_DIR / 'uploads'
 EXPORT_DIR = PROJECT_ROOT / OUTPUT_DIR
-PREVIEW_GRID = 150  # cells along the longest side; compute_grid_dimensions enforces >= 100
 
 # Changing these does not alter the preview, so they don't trigger a rebuild
 EXPORT_ONLY_PARAMS = {'max_grid'}
@@ -74,6 +74,7 @@ class AppState:
             'shell_mm': SHELL_MM,
             'frame_width_mm': FRAME_WIDTH_MM,
             'frame_height_mm': FRAME_HEIGHT_MM,
+            'preview_grid': PREVIEW_GRID,
             'max_grid': MAX_GRID,
         }
         self.preview_pending = False
@@ -116,7 +117,8 @@ FRAME_OVERLAP_MM = 0.5  # frame reaches this far over the terrain edge so the sl
 
 def build_model(gpx_path, dem_path, params, max_grid):
     """
-    Build the model bodies. Returns (terrain, route_or_None, frame_or_None, width_mm, height_mm).
+    Build the model bodies.
+    Returns (terrain, route_or_None, frame_or_None, width_mm, height_mm, terrain_pieces).
 
     The terrain fills the area inside the frame; 'max_dimension_mm' is the outer size
     (diameter for the round shape).
@@ -129,7 +131,7 @@ def build_model(gpx_path, dem_path, params, max_grid):
     from modules.geometry import compute_bounds, compute_grid_dimensions
     from modules.topography import read_dem_reprojected
     from modules.mesh_builder import (
-        make_terrain_mesh, make_shell_mesh, offset_below, groove_depth, disc_grid,
+        make_terrain_mesh, make_shell_mesh, offset_below, cut_route, disc_grid,
         build_route_mesh, make_frame_mesh, rect_loop, circle_loop, MIN_FLOOR_MM,
     )
 
@@ -195,22 +197,14 @@ def build_model(gpx_path, dem_path, params, max_grid):
         params['route_sample_step_m'] * mm_per_m
     )
     has_route = len(route_xy_mm) >= 2 and params['route_width_mm'] > 0 and params['route_height_mm'] > 0
-    engraved = params['route_mode'] == 'engraved'
+    cut = params['route_mode'] == 'cut'
     hollow = params['shell_mode'] == 'hollow'
     shell = params['shell_mm']
 
-    # Cavity ceiling: offset of the surface before engraving, so the groove thins the shell
-    floor = 0.0
     if hollow:
         if min(inner_w, inner_h) < 2 * shell + 5:
             raise ValueError("Shell is too thick for the model size")
         z_in = np.maximum(offset_below(z, dx, dy, shell), MIN_FLOOR_MM)
-        floor = z_in
-    z_top = z
-    if engraved and has_route:
-        groove = groove_depth(route_xy_mm, x_mm, y_mm, params['route_width_mm'],
-                              params['route_height_mm'], params['route_profile'])
-        z_top = np.maximum(z - groove, floor + MIN_FLOOR_MM)
 
     def surface(xx, yy, grid):
         zz = RegularGridInterpolator((y_mm, x_mm), grid)(np.column_stack([yy.ravel(), xx.ravel()]))
@@ -218,17 +212,24 @@ def build_model(gpx_path, dem_path, params, max_grid):
 
     if round_shape:
         c, r_mm = max_dim / 2, inner_w / 2
-        outer = surface(*disc_grid(cols, r_mm, c, c), z_top)
+        outer = surface(*disc_grid(cols, r_mm, c, c), z)
         inner = surface(*disc_grid(cols, r_mm - shell, c, c), z_in) if hollow else None
     else:
-        outer = (*np.meshgrid(x_mm, y_mm), z_top)
+        outer = (*np.meshgrid(x_mm, y_mm), z)
         inner = surface(*np.meshgrid(np.linspace(fw + shell, fw + inner_w - shell, cols),
                                      np.linspace(fw + shell, fw + inner_h - shell, rows)), z_in) if hollow else None
     terrain = make_shell_mesh(outer, inner) if hollow else make_terrain_mesh(*outer)
     terrain.remove_unreferenced_vertices()
 
+    # Slot through the whole terrain along the track: light shines straight through.
+    # A track that loops encloses islands, which come out as separate pieces.
+    pieces = 1
+    if cut and has_route:
+        terrain = cut_route(terrain, route_xy_mm, params['route_width_mm'])
+        pieces = terrain.body_count
+
     route = None
-    if has_route and not engraved:
+    if has_route and not cut:
         route = build_route_mesh(route_xy_mm, z, x_mm, y_mm,
                                  params['route_width_mm'], params['route_height_mm'],
                                  params['route_profile'])
@@ -246,7 +247,7 @@ def build_model(gpx_path, dem_path, params, max_grid):
                                               width_mm - fw - overlap, height_mm - fw - overlap),
                                     z_top)
 
-    return terrain, route, frame, width_mm, height_mm
+    return terrain, route, frame, width_mm, height_mm, pieces
 
 
 def _mesh_arrays(mesh):
@@ -281,9 +282,11 @@ def _preview_worker():
 
         t0 = time.perf_counter()
         try:
-            terrain, route, frame, width_mm, height_mm = build_model(gpx, dem, params, PREVIEW_GRID)
+            terrain, route, frame, width_mm, height_mm, pieces = build_model(
+                gpx, dem, params, params['preview_grid'])
             info = {
                 'dimensions': [width_mm, height_mm],
+                'pieces': pieces,
                 'faces': sum(len(m.faces) for m in (terrain, route, frame) if m is not None),
                 'seconds': round(time.perf_counter() - t0, 2),
             }
@@ -316,7 +319,7 @@ def start_export(resolution):
         import trimesh
         from modules.exporter import export_stl, check_watertight
         try:
-            grid = PREVIEW_GRID if resolution == 'low' else params['max_grid']
+            grid = params['preview_grid'] if resolution == 'low' else params['max_grid']
             bodies = build_model(gpx, dem, params, grid)[:3]
             mesh = trimesh.util.concatenate([b for b in bodies if b is not None])
             suffix = '_low' if resolution == 'low' else ''
@@ -367,7 +370,6 @@ class RequestHandler(SimpleHTTPRequestHandler):
                     'gpx': Path(app_state.gpx_path).name if app_state.gpx_path else None,
                     'dem': Path(app_state.dem_path).name if app_state.dem_path else None,
                     'params': app_state.params,
-                    'preview_grid': PREVIEW_GRID,
                     'export': app_state.export,
                 })
             return
@@ -398,7 +400,7 @@ class RequestHandler(SimpleHTTPRequestHandler):
                             if value[0] not in CHOICE_PARAMS[key]:
                                 continue
                             app_state.params[key] = value[0]
-                        elif key == 'max_grid':
+                        elif key in ('max_grid', 'preview_grid'):
                             app_state.params[key] = int(float(value[0]))
                         else:
                             app_state.params[key] = float(value[0])

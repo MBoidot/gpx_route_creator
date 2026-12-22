@@ -10,3 +10,4 @@ scipy
 trimesh
 matplotlib
 pyvista
+manifold3d

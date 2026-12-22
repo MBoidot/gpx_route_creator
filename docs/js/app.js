@@ -30,9 +30,9 @@ const DEFAULTS = {
     shell_mode: 'solid',
     shell_mm: 1.6,
     route_mode: 'raised',
+    preview_grid: 150,
     max_grid: 700,
 };
-const PREVIEW_GRID = 150;
 const EXPORT_ONLY = new Set(['max_grid']);  // changing these does not alter the preview
 const STORAGE_KEY = 'gpx-route-creator.params';
 
@@ -57,11 +57,11 @@ const PARAM_SECTIONS = [
     ]},
     { title: 'Route', params: [
         { key: 'route_mode', type: 'switch', label: 'Route',
-          options: [['raised', '▲ Raised'], ['engraved', '▼ Engraved']],
-          hint: 'Raised: solid centred on the surface (half above, half below), merged by the slicer. Engraved: groove in the terrain; on a hollow body at least 0.4 mm stays under it, so the track glows brightest.' },
+          options: [['raised', '▲ Raised'], ['cut', '✂ Cut through']],
+          hint: 'Raised: solid centred on the surface (half above, half below), merged by the slicer. Cut through: slot over the whole height of the terrain, so light shines through. A track that crosses itself cuts out islands, which become separate pieces.' },
         { key: 'route_profile', type: 'switch', label: 'Profile',
           options: [['round', '● Round'], ['rect', '■ Rectangular']],
-          hint: 'Engraved: round gives a rounded groove bottom, rectangular a flat one.' },
+          hint: 'Cross-section of the raised route.' },
         { key: 'route_width_mm', label: 'Route width', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
         { key: 'route_height_mm', label: 'Route height', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
         { key: 'route_sample_step_m', label: 'Route sample step', unit: 'm', min: 10, max: 500, step: 10, dec: 0 },
@@ -72,8 +72,10 @@ const PARAM_SECTIONS = [
         { key: 'frame_height_mm', label: 'Frame height', unit: 'mm', min: 0, max: 40, step: 0.5, dec: 1,
           hint: 'Measured above the top of the base plate.' },
     ]},
-    { title: 'Export resolution', params: [
-        { key: 'max_grid', label: 'Export grid', unit: 'cells', min: 100, max: 1500, step: 50, dec: 0,
+    { title: 'Resolution', params: [
+        { key: 'preview_grid', label: 'Preview grid', unit: 'cells', min: 20, max: 700, step: 10, dec: 0,
+          hint: 'Grid cells along the longest side of the 3D preview. Also used by Low res export.' },
+        { key: 'max_grid', label: 'Export grid', unit: 'cells', min: 20, max: 1500, step: 50, dec: 0,
           hint: 'Used by High res export only. The preview uses a coarse grid for speed. Large grids need a lot of memory.' },
     ]},
 ];
@@ -163,8 +165,9 @@ function buildSwitch(el, p) {
 }
 
 function setEnabled(key, enabled) {
-    document.getElementById(`param-${key}`).classList.toggle('disabled', !enabled);
-    document.getElementById(`p-${key}`).disabled = !enabled;
+    const el = document.getElementById(`param-${key}`);
+    el.classList.toggle('disabled', !enabled);
+    el.querySelectorAll('input, button').forEach(c => { c.disabled = !enabled; });
 }
 
 // Labels and enabled state that depend on another parameter's value
@@ -173,12 +176,11 @@ function onParamChange(key, value) {
     currentParams[key] = value;
     if (key === 'route_profile' || key === 'route_mode') {
         const round = currentParams.route_profile === 'round';
-        const engraved = currentParams.route_mode === 'engraved';
+        const cut = currentParams.route_mode === 'cut';
         document.querySelector('label[for="p-route_width_mm"]').textContent =
-            engraved ? 'Groove width' : round ? 'Route diameter' : 'Route width';
-        document.querySelector('label[for="p-route_height_mm"]').textContent =
-            engraved ? 'Groove depth' : 'Route height';
-        setEnabled('route_height_mm', engraved || !round);
+            cut ? 'Slot width' : round ? 'Route diameter' : 'Route width';
+        setEnabled('route_profile', !cut);
+        setEnabled('route_height_mm', !cut && !round);
     } else if (key === 'shell_mode') {
         setEnabled('shell_mm', value === 'hollow');
     } else if (key === 'model_shape') {
@@ -336,7 +338,7 @@ const state = {
 let nextId = 1;
 let exportUrl = null;
 
-const worker = new Worker(new URL('worker.js', import.meta.url));
+const worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
 
 worker.onerror = e => {
     state.workerError = `Processing engine failed to start (${e.message || 'check your internet connection'})`;
@@ -352,7 +354,7 @@ worker.onmessage = ({ data }) => {
             setModel(data);
             state.preview.hasMesh = true;
             state.preview.error = null;
-            state.preview.info = { dimensions: data.dimensions, faces: data.faces, seconds: data.seconds };
+            state.preview.info = { dimensions: data.dimensions, faces: data.faces, seconds: data.seconds, pieces: data.pieces, grid: data.grid };
         } else {
             state.preview.error = data.message;
         }
@@ -378,7 +380,7 @@ function requestPreview() {
 function sendPreview() {
     state.preview.pending = false;
     state.preview.busy = true;
-    worker.postMessage({ type: 'build', id: nextId++, purpose: 'preview', params: { ...params }, grid: PREVIEW_GRID });
+    worker.postMessage({ type: 'build', id: nextId++, purpose: 'preview', params: { ...params }, grid: params.preview_grid });
 }
 
 // ---------- Files ----------
@@ -439,7 +441,7 @@ document.getElementById('export-btn').addEventListener('click', () => {
     state.export = { state: 'running', resolution };
     worker.postMessage({
         type: 'build', id: nextId++, purpose: 'export', params: { ...params },
-        grid: resolution === 'low' ? PREVIEW_GRID : params.max_grid,
+        grid: resolution === 'low' ? params.preview_grid : params.max_grid,
     });
     render();
 });
@@ -508,7 +510,8 @@ function render() {
     if (p.info) {
         info.hidden = false;
         const [w, h] = p.info.dimensions;
-        info.textContent = `${w.toFixed(0)} × ${h.toFixed(0)} mm · ${p.info.faces.toLocaleString()} faces · preview grid ${PREVIEW_GRID}`
+        info.textContent = `${w.toFixed(0)} × ${h.toFixed(0)} mm · ${p.info.faces.toLocaleString()} faces · preview grid ${p.info.grid}`
+            + (p.info.pieces > 1 ? ` · ⚠ terrain in ${p.info.pieces} separate pieces` : '')
             + (p.error && !busy ? ' · showing last valid preview' : '');
     }
 

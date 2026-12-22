@@ -1,15 +1,18 @@
 /*
  * Relief model pipeline: browser port of web/server.py build_model and modules/*.py.
  *
- * Runs inside the Web Worker (js/worker.js) and needs proj4 loaded globally.
+ * ES module, imported by the Web Worker (js/worker.js). The route cut needs the
+ * Manifold WebAssembly library, which the worker loads and passes in.
  * Model units are millimetres, Z up, flat bottom at z = 0. Each body (terrain,
  * route, frame) is a closed solid with outward normals; the slicer merges them.
  */
-'use strict';
+import proj4 from 'https://cdn.jsdelivr.net/npm/proj4@2.23.0/+esm';
 
-const Relief = (() => {
+export const Relief = (() => {
     const FRAME_OVERLAP_MM = 0.5;      // frame reaches over the terrain edge so the slicer can merge them
-    const MIN_FLOOR_MM = 0.4;          // material always left under the groove and above the cavity's open bottom
+    const MIN_FLOOR_MM = 0.4;          // lowest cavity ceiling, so the cavity never touches z = 0
+    const MIN_GRID = 20;               // fewest grid cells along any side
+    const DETAIL_STATS_GRID = 200;     // coarse grid giving the relief scaling of a detail patch
     const WGS84 = '+proj=longlat +datum=WGS84 +no_defs';
 
     // ---------- Coordinates ----------
@@ -64,9 +67,9 @@ const Relief = (() => {
 
     /** geometry.py compute_grid_dimensions */
     function gridDimensions(widthMm, heightMm, maxGrid) {
-        const nLong = Math.max(100, Math.floor(maxGrid));
-        if (widthMm >= heightMm) return [nLong, Math.max(100, Math.floor(nLong * heightMm / widthMm))];
-        return [Math.max(100, Math.floor(nLong * widthMm / heightMm)), nLong];
+        const nLong = Math.max(MIN_GRID, Math.floor(maxGrid));
+        if (widthMm >= heightMm) return [nLong, Math.max(MIN_GRID, Math.floor(nLong * heightMm / widthMm))];
+        return [Math.max(MIN_GRID, Math.floor(nLong * widthMm / heightMm)), nLong];
     }
 
     // ---------- DEM sampling ----------
@@ -255,33 +258,109 @@ const Relief = (() => {
         return out;
     }
 
-    /** Groove depth at each grid node (mesh_builder.py groove_depth): flat ("rect") or rounded bottom. */
-    function grooveDepth(track, rows, cols, x0, dx, y0, dy, widthMm, depthMm, profileName) {
-        const r = widthMm / 2;
-        const dist = new Float64Array(rows * cols).fill(Infinity);
+    /**
+     * Corridor of width widthMm around the track as overlapping CCW polygons: one quad
+     * per segment and one regular polygon per vertex (round joins). Their union is the
+     * corridor (mesh_builder.py corridor_polygons).
+     */
+    function corridorPolygons(track, widthMm, joinSegments = 8) {
+        const r = widthMm / 2, polys = [];
         for (let s = 2; s < track.length; s += 2) {
             const ax = track[s - 2], ay = track[s - 1], bx = track[s], by = track[s + 1];
-            const ux = bx - ax, uy = by - ay, len2 = ux * ux + uy * uy;
-            const c0 = Math.max(0, Math.floor((Math.min(ax, bx) - r - x0) / dx));
-            const c1 = Math.min(cols - 1, Math.ceil((Math.max(ax, bx) + r - x0) / dx));
-            const r0 = Math.max(0, Math.floor((Math.min(ay, by) - r - y0) / dy));
-            const r1 = Math.min(rows - 1, Math.ceil((Math.max(ay, by) + r - y0) / dy));
-            for (let j = r0; j <= r1; j++) {
-                const py = y0 + j * dy;
-                for (let i = c0; i <= c1; i++) {
-                    const px = x0 + i * dx;
-                    const t = len2 > 0 ? Math.min(Math.max(((px - ax) * ux + (py - ay) * uy) / len2, 0), 1) : 0;
-                    const d = Math.hypot(px - ax - t * ux, py - ay - t * uy);
-                    if (d < dist[j * cols + i]) dist[j * cols + i] = d;
-                }
+            const len = Math.hypot(bx - ax, by - ay);
+            if (len < 1e-9) continue;
+            const nx = -(by - ay) * r / len, ny = (bx - ax) * r / len;
+            polys.push([[ax - nx, ay - ny], [bx - nx, by - ny], [bx + nx, by + ny], [ax + nx, ay + ny]]);
+        }
+        for (let s = 0; s < track.length; s += 2) {
+            const poly = [];
+            for (let k = 0; k < joinSegments; k++) {
+                const t = 2 * Math.PI * k / joinSegments;
+                poly.push([track[s] + r * Math.cos(t), track[s + 1] + r * Math.sin(t)]);
             }
+            polys.push(poly);
         }
-        const depth = new Float64Array(rows * cols);
-        for (let k = 0; k < depth.length; k++) {
-            if (dist[k] >= r) continue;
-            depth[k] = profileName === 'round' ? depthMm * Math.sqrt(1 - (dist[k] / r) ** 2) : depthMm;
+        return polys;
+    }
+
+    /**
+     * Vertical slot through the whole body along the track (mesh_builder.py cut_route):
+     * boolean difference with the corridor extruded over the full height. The result is
+     * still a closed solid. `wasm` is the initialised Manifold module.
+     */
+    function cutRoute(body, tracks, widthMm, wasm) {
+        const { Manifold, Mesh, CrossSection } = wasm;
+        let z0 = Infinity, z1 = -Infinity;
+        for (let k = 2; k < body.vertices.length; k += 3) {
+            if (body.vertices[k] < z0) z0 = body.vertices[k];
+            if (body.vertices[k] > z1) z1 = body.vertices[k];
         }
-        return depth;
+        const owned = [];  // WebAssembly objects must be freed explicitly
+        const keep = o => { owned.push(o); return o; };
+        try {
+            const section = keep(new CrossSection(tracks.flatMap(t => corridorPolygons(t, widthMm))));
+            const cutter = keep(keep(Manifold.extrude(section, z1 - z0 + 2)).translate([0, 0, z0 - 1]));
+            const solid = keep(new Manifold(new Mesh({ numProp: 3, vertProperties: body.vertices, triVerts: body.faces })));
+            const mesh = keep(solid.subtract(cutter)).getMesh();
+            const np = mesh.numProp, nv = mesh.vertProperties.length / np;
+            const vertices = new Float32Array(nv * 3);
+            for (let i = 0; i < nv; i++) vertices.set(mesh.vertProperties.subarray(i * np, i * np + 3), 3 * i);
+            return { vertices, faces: Uint32Array.from(mesh.triVerts) };
+        } finally {
+            owned.forEach(o => o.delete());
+        }
+    }
+
+    /**
+     * Pieces of the polyline whose segments come within `pad` of the box [x0, x1] x [y0, y1],
+     * as separate polylines (a track can cross the box several times).
+     */
+    function clipRuns(track, x0, y0, x1, y1, pad) {
+        const runs = [];
+        let run = null;
+        for (let s = 2; s < track.length; s += 2) {
+            const ax = track[s - 2], ay = track[s - 1], bx = track[s], by = track[s + 1];
+            const near = Math.max(ax, bx) >= x0 - pad && Math.min(ax, bx) <= x1 + pad
+                && Math.max(ay, by) >= y0 - pad && Math.min(ay, by) <= y1 + pad;
+            if (!near) { run = null; continue; }
+            if (!run) { run = [ax, ay]; runs.push(run); }
+            run.push(bx, by);
+        }
+        return runs.map(r => Float64Array.from(r));
+    }
+
+    /** Concatenate bodies into one { vertices, faces } (null if none). */
+    function mergeBodies(bodies) {
+        if (!bodies.length) return null;
+        const nv = bodies.reduce((s, b) => s + b.vertices.length, 0);
+        const nf = bodies.reduce((s, b) => s + b.faces.length, 0);
+        const vertices = new Float32Array(nv), faces = new Uint32Array(nf);
+        let ov = 0, of = 0;
+        for (const b of bodies) {
+            vertices.set(b.vertices, ov);
+            for (let k = 0; k < b.faces.length; k++) faces[of + k] = b.faces[k] + ov / 3;
+            ov += b.vertices.length;
+            of += b.faces.length;
+        }
+        return { vertices, faces };
+    }
+
+    /** Number of connected pieces in a body without unused vertices (union-find over its triangles). */
+    function countPieces(body) {
+        const parent = Int32Array.from({ length: body.vertices.length / 3 }, (_, i) => i);
+        const find = a => {
+            while (parent[a] !== a) a = parent[a] = parent[parent[a]];
+            return a;
+        };
+        const f = body.faces;
+        for (let t = 0; t < f.length; t += 3) {
+            const a = find(f[t]), b = find(f[t + 1]), c = find(f[t + 2]);
+            parent[b] = a;
+            parent[c] = a;
+        }
+        let pieces = 0;
+        for (let v = 0; v < parent.length; v++) if (parent[v] === v) pieces++;
+        return pieces;
     }
 
     function rectLoop(x0, y0, x1, y1) {
@@ -394,9 +473,14 @@ const Relief = (() => {
      * @param dem    { data, width, height, originX, originY, resX, resY, nodata, crs, bounds }
      * @param params same keys as the Python server's parameters
      * @param maxGrid cells along the longest side
-     * @returns { terrain, route, frame, width, height } with { vertices, faces } bodies (route/frame may be null)
+     * @param wasm   initialised Manifold module, needed only when params.route_mode is 'cut'
+     * @param detail optional { center: [x, y] mm or null, size: mm }: build only a square patch of
+     *               the terrain (solid block, no frame) at this grid, for the full-resolution inset
+     * @returns { terrain, route, frame, width, height, pieces } with { vertices, faces } bodies
+     *          (route/frame may be null); pieces = connected pieces of the terrain.
+     *          With detail: { terrain, route, center }.
      */
-    function buildModel(lonlat, dem, params, maxGrid) {
+    function buildModel(lonlat, dem, params, maxGrid, wasm, detail = null) {
         const geographic = /\+proj=longlat\b/.test(dem.crs);
         const llToDem = converter(WGS84, dem.crs);
         const n = lonlat.length / 2;
@@ -440,42 +524,8 @@ const Relief = (() => {
         if (Math.min(innerW, innerH) < 10) throw new Error('Frame is too wide for the model size');
         if (!round) bounds = computeBounds(xy, params.margin_km, innerW / innerH);
 
-        // Elevation grid; row 0 is the south edge, as in the mesh (y grows northward).
-        // Cells without DEM data (nodata or outside the DEM) get altitude 0.
-        const [cols, rows] = gridDimensions(innerW, innerH, maxGrid);
-        const sample = demSampler(dem);
-        const elev = new Float64Array(rows * cols);
-        for (let j = 0; j < rows; j++) {
-            const y = bounds[1] + (bounds[3] - bounds[1]) * j / (rows - 1);
-            for (let i = 0; i < cols; i++) {
-                const x = bounds[0] + (bounds[2] - bounds[0]) * i / (cols - 1);
-                const [dx, dy] = targetToDem([x, y]);
-                const v = sample(dx, dy);
-                elev[j * cols + i] = v === v ? v : 0;
-            }
-        }
-
-        // Sea flattening and scaling to the model's relief
-        const sea = new Uint8Array(elev.length);
-        const land = [];
-        for (let k = 0; k < elev.length; k++) {
-            sea[k] = elev[k] <= params.sea_level_m ? 1 : 0;
-            if (!sea[k]) land.push(elev[k]);
-        }
-        if (!land.length) throw new Error('No land elevations found');
-        const sorted = Float64Array.from(land).sort();
-        const zmin = Math.min(sorted[0], params.sea_level_m);
-        let zmax = percentile(sorted, 99.7);
-        if (zmax <= zmin) zmax = zmin + 1;
-
-        const reliefMax = params.relief_mm * params.vertical_exaggeration;
-        const z = new Float64Array(elev.length);
-        for (let k = 0; k < z.length; k++) {
-            const s = sea[k] ? 0 : Math.min(Math.max((elev[k] - zmin) * reliefMax / (zmax - zmin), 0), reliefMax);
-            z[k] = s + params.base_mm;
-        }
-
         // Terrain occupies the inner area [fw, size - fw]
+        const [cols, rows] = gridDimensions(innerW, innerH, maxGrid);
         const dxMm = innerW / (cols - 1), dyMm = innerH / (rows - 1);
         const mmPerM = innerW / (bounds[2] - bounds[0]);
 
@@ -486,26 +536,82 @@ const Relief = (() => {
         }
         const routePts = resampleStep(trackMm, params.route_sample_step_m * mmPerM);
         const hasRoute = routePts.length >= 4 && params.route_width_mm > 0 && params.route_height_mm > 0;
-        const engraved = params.route_mode === 'engraved';
+        const cut = params.route_mode === 'cut';
         const hollow = params.shell_mode === 'hollow';
         const shell = params.shell_mm;
 
-        // Cavity ceiling: offset of the surface before engraving, so the groove thins the shell
+        // Elevations of the window [c0, c1] x [r0, r1] of a gc x gr grid over the terrain;
+        // row 0 is the south edge, as in the mesh (y grows northward).
+        // Cells without DEM data (nodata or outside the DEM) get altitude 0.
+        const sample = demSampler(dem);
+        const elevations = (gc, gr, c0, c1, r0, r1) => {
+            const w = c1 - c0 + 1, out = new Float64Array(w * (r1 - r0 + 1));
+            for (let j = r0; j <= r1; j++) {
+                const y = bounds[1] + (bounds[3] - bounds[1]) * j / (gr - 1);
+                for (let i = c0; i <= c1; i++) {
+                    const x = bounds[0] + (bounds[2] - bounds[0]) * i / (gc - 1);
+                    const [dx, dy] = targetToDem([x, y]);
+                    const v = sample(dx, dy);
+                    out[(j - r0) * w + (i - c0)] = v === v ? v : 0;
+                }
+            }
+            return out;
+        };
+
+        // Relief scaling from the whole terrain. A detail patch takes it from a coarse
+        // grid, so only the patch is sampled at full resolution.
+        const [sc, sr] = detail ? gridDimensions(innerW, innerH, Math.min(maxGrid, DETAIL_STATS_GRID)) : [cols, rows];
+        const elev = elevations(sc, sr, 0, sc - 1, 0, sr - 1);
+        const land = elev.filter(e => e > params.sea_level_m);
+        if (!land.length) throw new Error('No land elevations found');
+        const sorted = land.sort();
+        const zmin = Math.min(sorted[0], params.sea_level_m);
+        let zmax = percentile(sorted, 99.7);
+        if (zmax <= zmin) zmax = zmin + 1;
+
+        // Sea flattened to the base, land scaled to the model's relief
+        const reliefMax = params.relief_mm * params.vertical_exaggeration;
+        const toModel = e => params.base_mm + (e <= params.sea_level_m ? 0
+            : Math.min(Math.max((e - zmin) * reliefMax / (zmax - zmin), 0), reliefMax));
+
+        if (detail) {
+            // Square patch at full resolution around detail.center (default: middle of the track)
+            const mid = Math.floor(routePts.length / 4) * 2;
+            const [cx, cy] = detail.center || (routePts.length ? [routePts[mid], routePts[mid + 1]] : [width / 2, height / 2]);
+            const half = detail.size / 2;
+            const clampIndex = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+            const c0 = clampIndex(Math.floor((cx - half - fw) / dxMm), 0, cols - 2);
+            const c1 = clampIndex(Math.ceil((cx + half - fw) / dxMm), c0 + 1, cols - 1);
+            const r0 = clampIndex(Math.floor((cy - half - fw) / dyMm), 0, rows - 2);
+            const r1 = clampIndex(Math.ceil((cy + half - fw) / dyMm), r0 + 1, rows - 1);
+            const w = c1 - c0 + 1, h = r1 - r0 + 1;
+            const zw = elevations(cols, rows, c0, c1, r0, r1).map(toModel);
+            const x0 = fw + c0 * dxMm, y0 = fw + r0 * dyMm;
+            const xx = new Float64Array(w * h), yy = new Float64Array(w * h);
+            for (let j = 0; j < h; j++) {
+                for (let i = 0; i < w; i++) { xx[j * w + i] = x0 + i * dxMm; yy[j * w + i] = y0 + j * dyMm; }
+            }
+            let terrain = terrainMesh(xx, yy, zw, h, w);
+            let route = null;
+            const runs = hasRoute ? clipRuns(routePts, x0, y0, x0 + (w - 1) * dxMm, y0 + (h - 1) * dyMm, params.route_width_mm) : [];
+            if (runs.length && cut) {
+                terrain = cutRoute(terrain, runs, params.route_width_mm, wasm);
+            } else if (runs.length) {
+                const zAt = gridInterpolator(zw, w, h, x0, dxMm, y0, dyMm);
+                route = mergeBodies(runs.map(run => routeMesh(run, zAt, Math.min(dxMm, dyMm),
+                    params.route_width_mm, params.route_height_mm, params.route_profile)));
+            }
+            return { terrain, route, center: [cx, cy] };
+        }
+        const z = elev.map(toModel);
+
         let zIn = null;
         if (hollow) {
             if (Math.min(innerW, innerH) < 2 * shell + 5) throw new Error('Shell is too thick for the model size');
             zIn = offsetBelow(z, rows, cols, dxMm, dyMm, shell);
             for (let k = 0; k < zIn.length; k++) zIn[k] = Math.max(zIn[k], MIN_FLOOR_MM);
         }
-        let zTop = z;
-        if (engraved && hasRoute) {
-            const groove = grooveDepth(routePts, rows, cols, fw, dxMm, fw, dyMm,
-                params.route_width_mm, params.route_height_mm, params.route_profile);
-            zTop = new Float64Array(z.length);
-            for (let k = 0; k < z.length; k++) zTop[k] = Math.max(z[k] - groove[k], (zIn ? zIn[k] : 0) + MIN_FLOOR_MM);
-        }
         const zAt = gridInterpolator(z, cols, rows, fw, dxMm, fw, dyMm);
-        const topAt = gridInterpolator(zTop, cols, rows, fw, dxMm, fw, dyMm);
         const inAt = zIn && gridInterpolator(zIn, cols, rows, fw, dxMm, fw, dyMm);
 
         // Surface grid {xx, yy, zz}: square mapped onto a disc (elliptical mapping,
@@ -530,13 +636,21 @@ const Relief = (() => {
 
         const [gRows, gCols] = round ? [cols, cols] : [rows, cols];
         const place = d => round ? discPlace(innerW / 2 - d) : rectPlace(d);
-        const outer = surface(gRows, gCols, place(0), topAt);
-        const terrain = hollow
+        const outer = surface(gRows, gCols, place(0), zAt);
+        let terrain = hollow
             ? shellMesh(outer, surface(gRows, gCols, place(shell), inAt), gRows, gCols)
             : terrainMesh(outer.xx, outer.yy, outer.zz, gRows, gCols);
 
+        // Slot through the whole terrain along the track: light shines straight through.
+        // A track that loops encloses islands, which come out as separate pieces.
+        let pieces = 1;
+        if (cut && hasRoute) {
+            terrain = cutRoute(terrain, [routePts], params.route_width_mm, wasm);
+            pieces = countPieces(terrain);
+        }
+
         let route = null;
-        if (hasRoute && !engraved) {
+        if (hasRoute && !cut) {
             route = routeMesh(routePts, zAt, Math.min(dxMm, dyMm),
                 params.route_width_mm, params.route_height_mm, params.route_profile);
         }
@@ -554,7 +668,7 @@ const Relief = (() => {
             }
         }
 
-        return { terrain, route, frame, width, height };
+        return { terrain, route, frame, width, height, pieces };
     }
 
     // ---------- Checks and export ----------

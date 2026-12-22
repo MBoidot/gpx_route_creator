@@ -31,10 +31,11 @@ ROUTE_WIDTH_MM = 1.2
 ROUTE_HEIGHT_MM = 1.0
 ROUTE_SAMPLE_STEP_M = 80.0
 ROUTE_PROFILE = "round"  # "round": cylinder (diameter = width) | "rect": box (width x height)
-ROUTE_MODE = "raised"    # "raised": solid on the surface | "engraved": groove, depth = ROUTE_HEIGHT_MM
+ROUTE_MODE = "raised"    # "raised": solid on the surface | "cut": vertical slot through the whole terrain
 
 # Grid Parameters
-MAX_GRID = 700
+MAX_GRID = 700      # export
+PREVIEW_GRID = 150  # 3D preview
 
 # File Paths
 GPX_DIR = "GPX"

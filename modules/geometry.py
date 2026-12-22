@@ -9,6 +9,8 @@ import numpy as np
 from pyproj import CRS
 from shapely.geometry import LineString
 
+MIN_GRID = 20  # fewest grid cells along any side
+
 
 def local_metric_crs(lon, lat):
     """
@@ -77,13 +79,13 @@ def compute_grid_dimensions(bounds, width_mm, height_mm, max_grid):
         tuple: (cols, rows) - nombre de colonnes et lignes de la grille
     """
     longest = max(width_mm, height_mm)
-    n_long = max(100, min(max_grid, int(max_grid)))
-    
+    n_long = max(MIN_GRID, int(max_grid))
+
     if width_mm >= height_mm:
         cols = n_long
-        rows = max(100, int(n_long * height_mm / width_mm))
+        rows = max(MIN_GRID, int(n_long * height_mm / width_mm))
     else:
         rows = n_long
-        cols = max(100, int(n_long * width_mm / height_mm))
+        cols = max(MIN_GRID, int(n_long * width_mm / height_mm))
     
     return cols, rows

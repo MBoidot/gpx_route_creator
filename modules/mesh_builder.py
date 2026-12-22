@@ -11,8 +11,8 @@ import trimesh
 
 MODEL_SHAPES = ("rect", "round")
 SHELL_MODES = ("solid", "hollow")
-ROUTE_MODES = ("raised", "engraved")
-MIN_FLOOR_MM = 0.4  # material always left under the groove and above the cavity's open bottom
+ROUTE_MODES = ("raised", "cut")
+MIN_FLOOR_MM = 0.4  # lowest cavity ceiling, so the cavity never touches z=0
 
 
 def make_terrain_mesh(xx, yy, zz):
@@ -126,29 +126,42 @@ def offset_below(z, dx, dy, thickness):
     return out
 
 
-def groove_depth(route_xy_mm, x_mm, y_mm, width_mm, depth_mm, profile="round"):
+def corridor_polygons(route_xy_mm, width_mm, join_segments=8):
     """
-    Profondeur de la rainure du tracé en chaque point de la grille.
-
-    "rect" : fond plat ; "round" : fond arrondi (demi-ellipse de largeur width_mm).
+    Couloir de largeur width_mm autour du tracé, sous forme de polygones
+    trigonométriques qui se chevauchent : un quadrilatère par segment et un
+    polygone régulier par sommet (jonctions arrondies). Leur union est le couloir.
     """
-    from scipy.spatial import cKDTree
-    from shapely.geometry import LineString
-
     r = width_mm / 2
-    line = LineString(route_xy_mm)
-    count = max(2, int(np.ceil(line.length / (r / 8))) + 1)
-    pts = np.array([line.interpolate(float(s)).coords[0] for s in np.linspace(0, line.length, count)])
-    xx, yy = np.meshgrid(x_mm, y_mm)
-    dist, _ = cKDTree(pts).query(np.column_stack([xx.ravel(), yy.ravel()]), distance_upper_bound=r)
-    dist = dist.reshape(xx.shape)
-    inside = np.isfinite(dist)
-    depth = np.zeros_like(xx)
-    if profile == "round":
-        depth[inside] = depth_mm * np.sqrt(np.clip(1 - (dist[inside] / r) ** 2, 0, 1))
-    else:
-        depth[inside] = depth_mm
-    return depth
+    pts = np.asarray(route_xy_mm, dtype=float)
+    polys = []
+    for p0, p1 in zip(pts[:-1], pts[1:]):
+        t = p1 - p0
+        length = np.hypot(*t)
+        if length < 1e-9:
+            continue
+        n = np.array([-t[1], t[0]]) * (r / length)
+        polys.append(np.array([p0 - n, p1 - n, p1 + n, p0 + n]))
+    a = np.linspace(0, 2 * np.pi, join_segments, endpoint=False)
+    circle = r * np.column_stack([np.cos(a), np.sin(a)])
+    polys.extend(p + circle for p in pts)
+    return polys
+
+
+def cut_route(mesh, route_xy_mm, width_mm):
+    """
+    Fente verticale sur toute la hauteur du solide le long du tracé
+    (différence booléenne avec manifold3d). Le résultat reste un solide fermé.
+    """
+    import manifold3d as mf
+
+    z0, z1 = mesh.bounds[:, 2]
+    cutter = mf.Manifold.extrude(mf.CrossSection(corridor_polygons(route_xy_mm, width_mm)), z1 - z0 + 2)
+    cutter = cutter.translate((0, 0, z0 - 1))
+    solid = mf.Manifold(mf.Mesh(vert_properties=np.asarray(mesh.vertices, dtype=np.float32),
+                                tri_verts=np.asarray(mesh.faces, dtype=np.uint32)))
+    out = (solid - cutter).to_mesh()
+    return trimesh.Trimesh(np.asarray(out.vert_properties)[:, :3], np.asarray(out.tri_verts), process=False)
 
 
 def disc_grid(n, radius, cx, cy):
