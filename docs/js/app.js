@@ -83,7 +83,7 @@ const PARAM_SECTIONS = [
     ]},
     { title: 'Resolution', params: [
         { key: 'max_grid', label: 'Grid', unit: 'cells', min: 20, max: 1500, step: 10, dec: 0,
-          hint: 'Grid cells along the longest side, used by the export. The 3D view follows it up to 500; above that, the inset in the corner shows a small patch at full resolution.' },
+          hint: 'Grid cells along the longest side, used by the export. The 3D view follows it up to 500; above that, the inset in the corner shows a small patch at full resolution (double-click the model to move it).' },
     ]},
 ];
 
@@ -415,16 +415,13 @@ document.getElementById('toggle-detail').addEventListener('click', e => {
     render();
 });
 
-// A click (not a drag) on the terrain moves the patch there
+// A double-click on the model moves the patch there (a single click starts a rotation)
 const raycaster = new THREE.Raycaster();
-let pointerDown = null;
-canvas.addEventListener('pointerdown', e => { pointerDown = [e.clientX, e.clientY]; });
-canvas.addEventListener('pointerup', e => {
-    if (!pointerDown || Math.hypot(e.clientX - pointerDown[0], e.clientY - pointerDown[1]) > 4) return;
+canvas.addEventListener('dblclick', e => {
     if (!terrainMesh || !detailWanted()) return;
     const r = canvas.getBoundingClientRect();
-    raycaster.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1 }, camera);
-    const hit = raycaster.intersectObject(terrainMesh)[0];
+    raycaster.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+    const hit = raycaster.intersectObjects([terrainMesh, routeMesh].filter(Boolean))[0];
     if (!hit) return;
     const p = model.worldToLocal(hit.point.clone());
     detailCenter = [p.x, p.y];
@@ -650,7 +647,7 @@ function render() {
     const d = state.detail;
     detailCaption.textContent = d.busy || d.pending ? 'Building detail…'
         : d.error ? `Detail failed: ${d.error}`
-        : d.info ? `${DETAIL_MM} mm at export grid ${d.info.grid} (${d.info.seconds}s) · click the model to move it` : '';
+        : d.info ? `${DETAIL_MM} mm at export grid ${d.info.grid} (${d.info.seconds}s) · double-click the model to move it` : '';
     document.getElementById('toggle-detail').disabled = !p.hasMesh;
     document.getElementById('reset-view').disabled = !p.hasMesh;
     document.getElementById('toggle-wireframe').disabled = !p.hasMesh;
