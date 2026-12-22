@@ -195,6 +195,7 @@ function setParam(key, value) {
     params[key] = value;
     saveParams();
     if (!EXPORT_ONLY.has(key)) requestPreview();
+    else requestDetail();
 }
 
 function showAllParams() {
@@ -249,12 +250,6 @@ function resize() {
 }
 new ResizeObserver(resize).observe(view);
 resize();
-
-(function animate() {
-    requestAnimationFrame(animate);
-    orbit.update();
-    renderer.render(scene, camera);
-})();
 
 function makeGeometry(body) {
     const g = new THREE.BufferGeometry();
@@ -321,8 +316,116 @@ document.getElementById('reset-view').addEventListener('click', () => { if (fitt
 document.getElementById('toggle-wireframe').addEventListener('click', e => {
     showWire = !showWire;
     if (wireMesh) wireMesh.visible = showWire;
+    if (detailWire) detailWire.visible = showWire;
     e.currentTarget.classList.toggle('active', showWire);
 });
+
+// ---------- Full-resolution detail inset ----------
+// A small square of terrain built at the export grid, shown in a corner when the export
+// grid is finer than the preview. Click the model to move it.
+const DETAIL_MM = 20;
+const detailBox = document.getElementById('detail');
+const detailCaption = document.getElementById('detail-caption');
+const detailRenderer = new THREE.WebGLRenderer({ canvas: document.getElementById('detail-canvas'), antialias: true });
+detailRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+detailRenderer.setClearColor(0x15151f);
+detailRenderer.setSize(240, 240, false);
+
+const detailScene = new THREE.Scene();
+detailScene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 0.3));
+const detailSun = sun.clone();
+detailScene.add(detailSun);
+const detailCamera = new THREE.PerspectiveCamera(40, 1, DETAIL_MM / 200, DETAIL_MM * 50);
+detailCamera.position.set(0, DETAIL_MM * 0.9, DETAIL_MM * 0.9);
+const detailOrbit = new THREE.OrbitControls(detailCamera, detailRenderer.domElement);
+detailOrbit.enableDamping = true;
+detailOrbit.dampingFactor = 0.08;
+const detailModel = new THREE.Group();
+detailModel.rotation.x = -Math.PI / 2;
+detailScene.add(detailModel);
+
+let detailWire = null, detailMarker = null;
+let detailCenter = null;  // mm in model coordinates; null = middle of the track
+let showDetail = true;
+
+function detailWanted() {
+    return showDetail && state.preview.hasMesh && params.max_grid > params.preview_grid;
+}
+
+function setDetail(data) {
+    for (const m of [...detailModel.children]) { detailModel.remove(m); if (m !== detailWire) m.geometry.dispose(); }
+    const terrainGeo = makeGeometry(data.terrain);
+    detailWire = new THREE.Mesh(terrainGeo, wireMat);
+    detailWire.visible = showWire;
+    detailModel.add(new THREE.Mesh(terrainGeo, terrainMat), detailWire);
+    if (data.route) detailModel.add(new THREE.Mesh(makeGeometry(data.route), routeMat));
+
+    // Patch centred on the origin; keep the user's viewing angle, follow the terrain height
+    terrainGeo.computeBoundingBox();
+    const box = terrainGeo.boundingBox;
+    const c = box.getCenter(new THREE.Vector3());
+    detailModel.position.set(-c.x, 0, c.y);
+    const offset = detailCamera.position.clone().sub(detailOrbit.target);
+    detailOrbit.target.set(0, box.max.z - 2, 0);
+    detailCamera.position.copy(detailOrbit.target).add(offset);
+    detailOrbit.update();
+
+    // Yellow box on the main model showing where the patch is
+    if (detailMarker) { model.remove(detailMarker); detailMarker.geometry.dispose(); }
+    detailMarker = new THREE.Box3Helper(box.clone(), 0xffd040);
+    model.add(detailMarker);
+    detailCenter = data.center;
+}
+
+function requestDetail() {
+    if (!detailWanted()) return;
+    state.detail.pending = true;
+    if (!state.detail.busy) sendDetail();
+    render();
+}
+
+function sendDetail() {
+    state.detail.pending = false;
+    state.detail.busy = true;
+    worker.postMessage({
+        type: 'build', id: nextId++, purpose: 'detail', params: { ...params }, grid: params.max_grid,
+        detail: { center: detailCenter, size: DETAIL_MM },
+    });
+}
+
+document.getElementById('toggle-detail').addEventListener('click', e => {
+    showDetail = !showDetail;
+    e.currentTarget.classList.toggle('active', showDetail);
+    requestDetail();
+    render();
+});
+
+// A click (not a drag) on the terrain moves the patch there
+const raycaster = new THREE.Raycaster();
+let pointerDown = null;
+canvas.addEventListener('pointerdown', e => { pointerDown = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', e => {
+    if (!pointerDown || Math.hypot(e.clientX - pointerDown[0], e.clientY - pointerDown[1]) > 4) return;
+    if (!terrainMesh || !detailWanted()) return;
+    const r = canvas.getBoundingClientRect();
+    raycaster.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1 }, camera);
+    const hit = raycaster.intersectObject(terrainMesh)[0];
+    if (!hit) return;
+    const p = model.worldToLocal(hit.point.clone());
+    detailCenter = [p.x, p.y];
+    requestDetail();
+});
+
+(function animate() {
+    requestAnimationFrame(animate);
+    orbit.update();
+    renderer.render(scene, camera);
+    if (!detailBox.hidden) {
+        detailOrbit.update();
+        detailRenderer.render(detailScene, detailCamera);
+    }
+})();
+
 document.getElementById('toggle-side').addEventListener('click', () => {
     document.body.classList.toggle('side-collapsed');
 });
@@ -332,6 +435,7 @@ const state = {
     gpx: { name: null, status: null, message: null },   // status: null | 'loading' | 'ok' | 'error'
     dem: { name: null, status: null, message: null },
     preview: { busy: false, pending: false, error: null, info: null, hasMesh: false },
+    detail: { busy: false, pending: false, error: null, info: null },
     export: { state: 'idle' },
     workerError: null,
 };
@@ -359,6 +463,17 @@ worker.onmessage = ({ data }) => {
             state.preview.error = data.message;
         }
         if (state.preview.pending) sendPreview();
+        else requestDetail();  // the patch follows the latest parameters
+    } else if (data.type === 'detail' || (data.type === 'error' && data.purpose === 'detail')) {
+        state.detail.busy = false;
+        if (data.type === 'detail') {
+            setDetail(data);
+            state.detail.error = null;
+            state.detail.info = { grid: data.grid, seconds: data.seconds };
+        } else {
+            state.detail.error = data.message;
+        }
+        if (state.detail.pending) sendDetail();
     } else if (data.type === 'export' || (data.type === 'error' && data.purpose === 'export')) {
         finishExport(data);
     }
@@ -390,6 +505,7 @@ async function loadGpx(file) {
     try {
         const lonlat = parseGpx(await file.text());
         worker.postMessage({ type: 'track', lonlat });
+        detailCenter = null;
         state.gpx = { name: file.name, status: 'ok', message: `${(lonlat.length / 2).toLocaleString()} points` };
         requestPreview();
     } catch (err) {
@@ -515,6 +631,13 @@ function render() {
             + (p.error && !busy ? ' · showing last valid preview' : '');
     }
 
+    detailBox.hidden = !detailWanted();
+    if (detailMarker) detailMarker.visible = !detailBox.hidden;
+    const d = state.detail;
+    detailCaption.textContent = d.busy || d.pending ? 'Building detail…'
+        : d.error ? `Detail failed: ${d.error}`
+        : d.info ? `${DETAIL_MM} mm at export grid ${d.info.grid} (${d.info.seconds}s) · click the model to move it` : '';
+    document.getElementById('toggle-detail').disabled = !p.hasMesh;
     document.getElementById('reset-view').disabled = !p.hasMesh;
     document.getElementById('toggle-wireframe').disabled = !p.hasMesh;
 
