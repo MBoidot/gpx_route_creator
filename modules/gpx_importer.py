@@ -66,6 +66,22 @@ def project_track(lonlat, target_crs):
     return np.column_stack([x, y])
 
 
+def smooth_line(coords, sigma_m):
+    """
+    Lisse une ligne par un filtre gaussien le long de la ligne (écart type sigma_m
+    en mètres) : supprime le bruit GPS et arrondit les virages. Les extrémités
+    restent en place. sigma_m <= 0 renvoie la ligne inchangée.
+    """
+    from scipy.ndimage import gaussian_filter1d
+
+    if sigma_m <= 0 or len(coords) < 3:
+        return np.asarray(coords)
+    pts = resample_line(coords, max(sigma_m / 4, 1.0))
+    smooth = gaussian_filter1d(pts, sigma=sigma_m / max(sigma_m / 4, 1.0), axis=0, mode='nearest')
+    smooth[0], smooth[-1] = pts[0], pts[-1]
+    return smooth
+
+
 def resample_line(coords, step_m):
     """
     Rééchantillonne une ligne pour avoir des points espacés régulièrement.

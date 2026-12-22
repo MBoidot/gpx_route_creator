@@ -29,11 +29,15 @@ const DEFAULTS = {
     frame_height_mm: 3,
     shell_mode: 'solid',
     shell_mm: 1.6,
+    pillar_diameter_mm: 3,
+    pillar_spacing_mm: 25,
     route_mode: 'raised',
-    preview_grid: 150,
+    route_smooth_m: 100,
     max_grid: 700,
 };
-const EXPORT_ONLY = new Set(['max_grid']);  // changing these does not alter the preview
+// The main view uses the grid capped at this; above it only the detail inset follows the grid
+const PREVIEW_MAX_GRID = 500;
+const previewGrid = () => Math.min(params.max_grid, PREVIEW_MAX_GRID);
 const STORAGE_KEY = 'gpx-route-creator.params';
 
 const PARAM_SECTIONS = [
@@ -49,6 +53,9 @@ const PARAM_SECTIONS = [
           hint: 'Hollow: shell open from below, uses much less material. Put a light underneath for a glow effect. The frame stays solid.' },
         { key: 'shell_mm', label: 'Shell thickness', unit: 'mm', min: 0.8, max: 5, step: 0.1, dec: 1,
           hint: 'Measured perpendicular to the surface. About 1–2 mm of white or translucent filament lets light through.' },
+        { key: 'pillar_diameter_mm', label: 'Pillar diameter', unit: 'mm', min: 0, max: 8, step: 0.5, dec: 1,
+          hint: 'Pillars under the hollow body, so it stands on a flat surface. Every island cut out by the track gets at least one. 0 = no pillars.' },
+        { key: 'pillar_spacing_mm', label: 'Pillar spacing', unit: 'mm', min: 5, max: 100, step: 5, dec: 0 },
     ]},
     { title: 'Relief', params: [
         { key: 'relief_mm', label: 'Relief', unit: 'mm', min: 1, max: 50, step: 1, dec: 0 },
@@ -64,6 +71,8 @@ const PARAM_SECTIONS = [
           hint: 'Cross-section of the raised route.' },
         { key: 'route_width_mm', label: 'Route width', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
         { key: 'route_height_mm', label: 'Route height', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
+        { key: 'route_smooth_m', label: 'Route smoothing', unit: 'm', min: 0, max: 1000, step: 10, dec: 0,
+          hint: 'Gaussian smoothing along the track: removes GPS noise and rounds the corners. 0 = off.' },
         { key: 'route_sample_step_m', label: 'Route sample step', unit: 'm', min: 10, max: 500, step: 10, dec: 0 },
     ]},
     { title: 'Frame', params: [
@@ -73,10 +82,8 @@ const PARAM_SECTIONS = [
           hint: 'Measured above the top of the base plate.' },
     ]},
     { title: 'Resolution', params: [
-        { key: 'preview_grid', label: 'Preview grid', unit: 'cells', min: 20, max: 700, step: 10, dec: 0,
-          hint: 'Grid cells along the longest side of the 3D preview. Also used by Low res export.' },
-        { key: 'max_grid', label: 'Export grid', unit: 'cells', min: 20, max: 1500, step: 50, dec: 0,
-          hint: 'Used by High res export only. The preview uses a coarse grid for speed. Large grids need a lot of memory.' },
+        { key: 'max_grid', label: 'Grid', unit: 'cells', min: 20, max: 1500, step: 10, dec: 0,
+          hint: 'Grid cells along the longest side, used by the export. The 3D view follows it up to 500; above that, the inset in the corner shows a small patch at full resolution.' },
     ]},
 ];
 
@@ -181,8 +188,11 @@ function onParamChange(key, value) {
             cut ? 'Slot width' : round ? 'Route diameter' : 'Route width';
         setEnabled('route_profile', !cut);
         setEnabled('route_height_mm', !cut && !round);
-    } else if (key === 'shell_mode') {
-        setEnabled('shell_mm', value === 'hollow');
+    } else if (key === 'shell_mode' || key === 'pillar_diameter_mm') {
+        const hollow = currentParams.shell_mode === 'hollow';
+        setEnabled('shell_mm', hollow);
+        setEnabled('pillar_diameter_mm', hollow);
+        setEnabled('pillar_spacing_mm', hollow && parseFloat(currentParams.pillar_diameter_mm) > 0);
     } else if (key === 'model_shape') {
         document.querySelector('label[for="p-max_dimension_mm"]').textContent =
             value === 'round' ? 'Diameter' : 'Max dimension';
@@ -192,10 +202,11 @@ function onParamChange(key, value) {
 }
 
 function setParam(key, value) {
+    const oldGrid = previewGrid();
     params[key] = value;
     saveParams();
-    if (!EXPORT_ONLY.has(key)) requestPreview();
-    else requestDetail();
+    if (key !== 'max_grid' || previewGrid() !== oldGrid) requestPreview();
+    else requestDetail();  // above PREVIEW_MAX_GRID only the inset follows the grid
 }
 
 function showAllParams() {
@@ -237,7 +248,7 @@ const routeMat = new THREE.MeshStandardMaterial({ color: 0xff4040, roughness: 0.
 const frameMat = new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.8, metalness: 0 });
 const wireMat = new THREE.MeshBasicMaterial({ color: 0x223355, wireframe: true, transparent: true, opacity: 0.35 });
 
-let terrainMesh = null, routeMesh = null, frameMesh = null, wireMesh = null, grid = null;
+let terrainMesh = null, routeMesh = null, frameMesh = null, pillarMesh = null, wireMesh = null, grid = null;
 let showWire = false;
 let fittedSize = 0;
 
@@ -266,8 +277,8 @@ function disposeMesh(m) {
 }
 
 function setModel(data) {
-    disposeMesh(wireMesh); disposeMesh(terrainMesh); disposeMesh(routeMesh); disposeMesh(frameMesh);
-    terrainMesh = routeMesh = frameMesh = wireMesh = null;
+    disposeMesh(wireMesh); disposeMesh(terrainMesh); disposeMesh(routeMesh); disposeMesh(frameMesh); disposeMesh(pillarMesh);
+    terrainMesh = routeMesh = frameMesh = pillarMesh = wireMesh = null;
 
     const terrainGeo = makeGeometry(data.terrain);
     terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
@@ -286,6 +297,10 @@ function setModel(data) {
         frameGeo.computeVertexNormals();
         frameMesh = new THREE.Mesh(frameGeo, frameMat);
         model.add(frameMesh);
+    }
+    if (data.pillars) {
+        pillarMesh = new THREE.Mesh(makeGeometry(data.pillars), frameMat);
+        model.add(pillarMesh);
     }
 
     // Centre the footprint on the origin, base sitting on y=0
@@ -349,7 +364,7 @@ let detailCenter = null;  // mm in model coordinates; null = middle of the track
 let showDetail = true;
 
 function detailWanted() {
-    return showDetail && state.preview.hasMesh && params.max_grid > params.preview_grid;
+    return showDetail && state.preview.hasMesh && params.max_grid > PREVIEW_MAX_GRID;
 }
 
 function setDetail(data) {
@@ -458,7 +473,7 @@ worker.onmessage = ({ data }) => {
             setModel(data);
             state.preview.hasMesh = true;
             state.preview.error = null;
-            state.preview.info = { dimensions: data.dimensions, faces: data.faces, seconds: data.seconds, pieces: data.pieces, grid: data.grid };
+            state.preview.info = { dimensions: data.dimensions, faces: data.faces, seconds: data.seconds, pieces: data.pieces, grid: data.grid, pillars: !!data.pillars };
         } else {
             state.preview.error = data.message;
         }
@@ -495,7 +510,7 @@ function requestPreview() {
 function sendPreview() {
     state.preview.pending = false;
     state.preview.busy = true;
-    worker.postMessage({ type: 'build', id: nextId++, purpose: 'preview', params: { ...params }, grid: params.preview_grid });
+    worker.postMessage({ type: 'build', id: nextId++, purpose: 'preview', params: { ...params }, grid: previewGrid() });
 }
 
 // ---------- Files ----------
@@ -553,11 +568,10 @@ function stem(name) {
 }
 
 document.getElementById('export-btn').addEventListener('click', () => {
-    const resolution = document.querySelector('input[name="export-res"]:checked').value;
-    state.export = { state: 'running', resolution };
+    state.export = { state: 'running' };
     worker.postMessage({
         type: 'build', id: nextId++, purpose: 'export', params: { ...params },
-        grid: resolution === 'low' ? params.preview_grid : params.max_grid,
+        grid: params.max_grid,
     });
     render();
 });
@@ -569,7 +583,7 @@ function finishExport(data) {
     }
     if (exportUrl) URL.revokeObjectURL(exportUrl);
     exportUrl = URL.createObjectURL(new Blob([data.stl], { type: 'model/stl' }));
-    const file = `${stem(state.gpx.name)}${state.export.resolution === 'low' ? '_low' : ''}.stl`;
+    const file = `${stem(state.gpx.name)}.stl`;
     state.export = { state: 'done', file, faces: data.faces, watertight: data.watertight, seconds: data.seconds };
 
     const a = document.createElement('a');
@@ -627,7 +641,7 @@ function render() {
         info.hidden = false;
         const [w, h] = p.info.dimensions;
         info.textContent = `${w.toFixed(0)} × ${h.toFixed(0)} mm · ${p.info.faces.toLocaleString()} faces · preview grid ${p.info.grid}`
-            + (p.info.pieces > 1 ? ` · ⚠ terrain in ${p.info.pieces} separate pieces` : '')
+            + (p.info.pieces > 1 ? ` · ⚠ terrain in ${p.info.pieces} separate pieces${p.info.pillars ? ', held up by the pillars' : ''}` : '')
             + (p.error && !busy ? ' · showing last valid preview' : '');
     }
 
@@ -646,7 +660,7 @@ function render() {
     const result = document.getElementById('export-result');
     result.replaceChildren();
     if (exp.state === 'running') {
-        result.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Building ${exp.resolution} res STL…`;
+        result.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Building STL…`;
     } else if (exp.state === 'done') {
         const a = document.createElement('a');
         a.href = exportUrl;

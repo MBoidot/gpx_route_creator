@@ -35,10 +35,13 @@ from parameter import (
     MODEL_SHAPE,
     SHELL_MODE,
     SHELL_MM,
+    PILLAR_DIAMETER_MM,
+    PILLAR_SPACING_MM,
+    ROUTE_SMOOTH_M,
     FRAME_WIDTH_MM,
     FRAME_HEIGHT_MM,
     MAX_GRID,
-    PREVIEW_GRID,
+    PREVIEW_MAX_GRID,
     OUTPUT_DIR,
 )
 from modules.mesh_builder import ROUTE_PROFILES, MODEL_SHAPES, SHELL_MODES, ROUTE_MODES
@@ -46,8 +49,6 @@ from modules.mesh_builder import ROUTE_PROFILES, MODEL_SHAPES, SHELL_MODES, ROUT
 UPLOAD_DIR = WEB_DIR / 'uploads'
 EXPORT_DIR = PROJECT_ROOT / OUTPUT_DIR
 
-# Changing these does not alter the preview, so they don't trigger a rebuild
-EXPORT_ONLY_PARAMS = {'max_grid'}
 CHOICE_PARAMS = {'route_profile': ROUTE_PROFILES, 'model_shape': MODEL_SHAPES,
                  'shell_mode': SHELL_MODES, 'route_mode': ROUTE_MODES}
 
@@ -72,9 +73,11 @@ class AppState:
             'route_mode': ROUTE_MODE,
             'shell_mode': SHELL_MODE,
             'shell_mm': SHELL_MM,
+            'pillar_diameter_mm': PILLAR_DIAMETER_MM,
+            'pillar_spacing_mm': PILLAR_SPACING_MM,
+            'route_smooth_m': ROUTE_SMOOTH_M,
             'frame_width_mm': FRAME_WIDTH_MM,
             'frame_height_mm': FRAME_HEIGHT_MM,
-            'preview_grid': PREVIEW_GRID,
             'max_grid': MAX_GRID,
         }
         self.preview_pending = False
@@ -118,7 +121,7 @@ FRAME_OVERLAP_MM = 0.5  # frame reaches this far over the terrain edge so the sl
 def build_model(gpx_path, dem_path, params, max_grid):
     """
     Build the model bodies.
-    Returns (terrain, route_or_None, frame_or_None, width_mm, height_mm, terrain_pieces).
+    Returns (terrain, route_or_None, frame_or_None, pillars_or_None, width_mm, height_mm, terrain_pieces).
 
     The terrain fills the area inside the frame; 'max_dimension_mm' is the outer size
     (diameter for the round shape).
@@ -127,12 +130,13 @@ def build_model(gpx_path, dem_path, params, max_grid):
     import rasterio
     from scipy.interpolate import RegularGridInterpolator
 
-    from modules.gpx_importer import load_gpx, project_track, resample_line
+    from modules.gpx_importer import load_gpx, project_track, resample_line, smooth_line
     from modules.geometry import compute_bounds, compute_grid_dimensions
     from modules.topography import read_dem_reprojected
     from modules.mesh_builder import (
         make_terrain_mesh, make_shell_mesh, offset_below, cut_route, disc_grid,
         build_route_mesh, make_frame_mesh, rect_loop, circle_loop, MIN_FLOOR_MM,
+        near_polyline, pillar_positions, make_pillars_mesh,
     )
 
     lonlat = load_gpx(gpx_path)
@@ -193,7 +197,7 @@ def build_model(gpx_path, dem_path, params, max_grid):
     mm_per_m = inner_w / (bounds[2] - bounds[0])
 
     route_xy_mm = resample_line(
-        (xy - [bounds[0], bounds[1]]) * mm_per_m + fw,
+        (smooth_line(xy, params['route_smooth_m']) - [bounds[0], bounds[1]]) * mm_per_m + fw,
         params['route_sample_step_m'] * mm_per_m
     )
     has_route = len(route_xy_mm) >= 2 and params['route_width_mm'] > 0 and params['route_height_mm'] > 0
@@ -228,6 +232,31 @@ def build_model(gpx_path, dem_path, params, max_grid):
         terrain = cut_route(terrain, route_xy_mm, params['route_width_mm'])
         pieces = terrain.body_count
 
+    # Pillars under a hollow terrain, so it (and every island the cut leaves) stands on a
+    # flat surface. They avoid the slot and the walls, and reach into the shell.
+    pillars = None
+    pd = params['pillar_diameter_mm']
+    if hollow and pd > 0:
+        xx, yy = np.meshgrid(x_mm, y_mm)
+        inset = shell + pd / 2
+        if round_shape:
+            allowed = np.hypot(xx - max_dim / 2, yy - max_dim / 2) <= inner_w / 2 - inset
+        else:
+            allowed = ((xx >= fw + inset) & (xx <= fw + inner_w - inset)
+                       & (yy >= fw + inset) & (yy <= fw + inner_h - inset))
+        if cut and has_route:
+            allowed &= ~near_polyline(route_xy_mm, xx, yy, params['route_width_mm'] / 2 + pd / 2 + 0.3)
+        z_at = RegularGridInterpolator((y_mm, x_mm), z, bounds_error=False, fill_value=None)
+        ring = np.column_stack([np.cos(np.arange(8) * np.pi / 4), np.sin(np.arange(8) * np.pi / 4)]) * pd / 2
+
+        def pillar_top(x, y):
+            # Inside the shell over the whole footprint: below the lowest surface point by half the shell
+            pts = np.vstack([[x, y], ring + [x, y]])
+            return float(z_at(pts[:, ::-1]).min()) - shell / 2
+
+        pillars = make_pillars_mesh(pillar_positions(allowed, x_mm, y_mm, params['pillar_spacing_mm']),
+                                    pd / 2, pillar_top)
+
     route = None
     if has_route and not cut:
         route = build_route_mesh(route_xy_mm, z, x_mm, y_mm,
@@ -247,7 +276,7 @@ def build_model(gpx_path, dem_path, params, max_grid):
                                               width_mm - fw - overlap, height_mm - fw - overlap),
                                     z_top)
 
-    return terrain, route, frame, width_mm, height_mm, pieces
+    return terrain, route, frame, pillars, width_mm, height_mm, pieces
 
 
 def _mesh_arrays(mesh):
@@ -256,6 +285,11 @@ def _mesh_arrays(mesh):
         'vertices': np.round(mesh.vertices, 3).ravel().tolist(),
         'faces': mesh.faces.ravel().tolist(),
     }
+
+
+def preview_grid(params):
+    """The main 3D view uses the export grid, capped so it stays quick to rebuild."""
+    return min(int(params['max_grid']), PREVIEW_MAX_GRID)
 
 
 def request_preview():
@@ -282,18 +316,19 @@ def _preview_worker():
 
         t0 = time.perf_counter()
         try:
-            terrain, route, frame, width_mm, height_mm, pieces = build_model(
-                gpx, dem, params, params['preview_grid'])
+            terrain, route, frame, pillars, width_mm, height_mm, pieces = build_model(
+                gpx, dem, params, preview_grid(params))
             info = {
                 'dimensions': [width_mm, height_mm],
                 'pieces': pieces,
-                'faces': sum(len(m.faces) for m in (terrain, route, frame) if m is not None),
+                'faces': sum(len(m.faces) for m in (terrain, route, frame, pillars) if m is not None),
                 'seconds': round(time.perf_counter() - t0, 2),
             }
             payload = json.dumps({
                 'terrain': _mesh_arrays(terrain),
                 'route': _mesh_arrays(route) if route is not None else None,
                 'frame': _mesh_arrays(frame) if frame is not None else None,
+                'pillars': _mesh_arrays(pillars) if pillars is not None else None,
                 **info,
             }).encode()
             with app_state.lock:
@@ -319,8 +354,8 @@ def start_export(resolution):
         import trimesh
         from modules.exporter import export_stl, check_watertight
         try:
-            grid = params['preview_grid'] if resolution == 'low' else params['max_grid']
-            bodies = build_model(gpx, dem, params, grid)[:3]
+            grid = preview_grid(params) if resolution == 'low' else params['max_grid']
+            bodies = build_model(gpx, dem, params, grid)[:4]
             mesh = trimesh.util.concatenate([b for b in bodies if b is not None])
             suffix = '_low' if resolution == 'low' else ''
             out = EXPORT_DIR / f"{Path(gpx).stem}{suffix}.stl"
@@ -392,6 +427,7 @@ class RequestHandler(SimpleHTTPRequestHandler):
         if url.path == '/api/update_params':
             changed = set()
             with app_state.lock:
+                old_grid = preview_grid(app_state.params)
                 for key, value in query.items():
                     if key not in app_state.params:
                         continue
@@ -400,7 +436,7 @@ class RequestHandler(SimpleHTTPRequestHandler):
                             if value[0] not in CHOICE_PARAMS[key]:
                                 continue
                             app_state.params[key] = value[0]
-                        elif key in ('max_grid', 'preview_grid'):
+                        elif key == 'max_grid':
                             app_state.params[key] = int(float(value[0]))
                         else:
                             app_state.params[key] = float(value[0])
@@ -408,7 +444,8 @@ class RequestHandler(SimpleHTTPRequestHandler):
                     except ValueError:
                         pass
                 params = dict(app_state.params)
-            if changed - EXPORT_ONLY_PARAMS:
+            # Above PREVIEW_MAX_GRID the export grid no longer changes the main view
+            if changed - {'max_grid'} or preview_grid(params) != old_grid:
                 request_preview()
             self._json({'status': 'ok', 'params': params})
             return

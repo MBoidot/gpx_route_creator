@@ -164,6 +164,70 @@ def cut_route(mesh, route_xy_mm, width_mm):
     return trimesh.Trimesh(np.asarray(out.vert_properties)[:, :3], np.asarray(out.tri_verts), process=False)
 
 
+def near_polyline(route_xy_mm, xx, yy, dist_mm):
+    """Masque des points (xx, yy) à moins de dist_mm du tracé."""
+    from scipy.spatial import cKDTree
+    from shapely.geometry import LineString
+
+    line = LineString(route_xy_mm)
+    count = max(2, int(np.ceil(line.length / (dist_mm / 8))) + 1)
+    pts = np.array([line.interpolate(float(s)).coords[0] for s in np.linspace(0, line.length, count)])
+    dist, _ = cKDTree(pts).query(np.column_stack([xx.ravel(), yy.ravel()]), distance_upper_bound=dist_mm)
+    return np.isfinite(dist).reshape(xx.shape)
+
+
+def pillar_positions(allowed, x_mm, y_mm, spacing_mm):
+    """
+    Centres des piliers : points d'un réseau de pas spacing_mm tombant dans les
+    cellules autorisées, plus un pilier par zone autorisée connexe que le réseau
+    manque (chaque îlot découpé par le tracé repose ainsi sur au moins un pilier).
+
+    Args:
+        allowed: Masque (rows, cols) des centres de pilier possibles
+        x_mm, y_mm: Coordonnées des colonnes et des lignes en mm
+        spacing_mm: Pas du réseau (0 = un seul pilier par zone)
+
+    Returns:
+        np.ndarray (N, 2) des centres en mm
+    """
+    from scipy import ndimage
+
+    labels, count = ndimage.label(allowed)
+    dx, dy = x_mm[1] - x_mm[0], y_mm[1] - y_mm[0]
+    picks, covered = [], set()
+    if spacing_mm > 0:
+        for y in np.arange(y_mm[0] + spacing_mm / 2, y_mm[-1], spacing_mm):
+            for x in np.arange(x_mm[0] + spacing_mm / 2, x_mm[-1], spacing_mm):
+                j, i = int(round((y - y_mm[0]) / dy)), int(round((x - x_mm[0]) / dx))
+                if labels[j, i]:
+                    picks.append((x_mm[i], y_mm[j]))
+                    covered.add(labels[j, i])
+    for label, box in enumerate(ndimage.find_objects(labels), start=1):
+        if label in covered or box is None:
+            continue
+        jj, ii = np.nonzero(labels[box] == label)
+        jj, ii = jj + box[0].start, ii + box[1].start
+        k = np.argmin((jj - jj.mean()) ** 2 + (ii - ii.mean()) ** 2)  # cellule la plus proche du centre de la zone
+        picks.append((x_mm[ii[k]], y_mm[jj[k]]))
+    return np.array(picks).reshape(-1, 2)
+
+
+def make_pillars_mesh(centers, radius, top_at, segments=16):
+    """
+    Piliers cylindriques de z=0 jusqu'à top_at(x, y) (hauteur du dessus de chaque pilier).
+
+    Returns:
+        trimesh.Trimesh ou None s'il n'y a aucun pilier
+    """
+    pillars = []
+    for x, y in centers:
+        top = top_at(x, y)
+        cyl = trimesh.creation.cylinder(radius=radius, height=top, sections=segments)
+        cyl.apply_translation((x, y, top / 2))
+        pillars.append(cyl)
+    return trimesh.util.concatenate(pillars) if pillars else None
+
+
 def disc_grid(n, radius, cx, cy):
     """
     Grille n x n déformée en disque (projection elliptique carré -> cercle).

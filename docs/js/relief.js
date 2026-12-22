@@ -155,6 +155,32 @@ export const Relief = (() => {
         return resampleCount(pts, Math.max(2, Math.ceil(len / Math.max(step, 1.0)) + 1));
     }
 
+    /**
+     * Gaussian smoothing along the polyline, standard deviation sigma in its units
+     * (gpx_importer.py smooth_line): removes GPS noise and rounds the corners.
+     * The ends stay in place; sigma <= 0 returns the polyline unchanged.
+     */
+    function smoothLine(pts, sigma) {
+        if (!(sigma > 0) || pts.length < 6) return pts;
+        const step = Math.max(sigma / 4, 1);
+        const r = resampleStep(pts, step);
+        const n = r.length / 2, s = sigma / step, radius = Math.ceil(3 * s);
+        const w = Array.from({ length: 2 * radius + 1 }, (_, k) => Math.exp(-0.5 * ((k - radius) / s) ** 2));
+        const wsum = w.reduce((a, b) => a + b, 0);
+        const out = new Float64Array(r.length);
+        for (let i = 0; i < n; i++) {
+            let x = 0, y = 0;
+            for (let k = -radius; k <= radius; k++) {
+                const j = Math.min(Math.max(i + k, 0), n - 1);
+                x += w[k + radius] * r[2 * j]; y += w[k + radius] * r[2 * j + 1];
+            }
+            out[2 * i] = x / wsum; out[2 * i + 1] = y / wsum;
+        }
+        out.set(r.subarray(0, 2), 0);
+        out.set(r.subarray(2 * n - 2), 2 * n - 2);
+        return out;
+    }
+
     // ---------- Meshes ----------
 
     /** Closed solid from a structured grid of surface points (mesh_builder.py make_terrain_mesh). */
@@ -363,6 +389,98 @@ export const Relief = (() => {
         return pieces;
     }
 
+    /** Clear the cells of a rows x cols grid that lie within d of the polyline. */
+    function clearNear(mask, track, rows, cols, x0, dx, y0, dy, d) {
+        for (let s = 2; s < track.length; s += 2) {
+            const ax = track[s - 2], ay = track[s - 1], bx = track[s], by = track[s + 1];
+            const ux = bx - ax, uy = by - ay, len2 = ux * ux + uy * uy;
+            const c0 = Math.max(0, Math.floor((Math.min(ax, bx) - d - x0) / dx));
+            const c1 = Math.min(cols - 1, Math.ceil((Math.max(ax, bx) + d - x0) / dx));
+            const r0 = Math.max(0, Math.floor((Math.min(ay, by) - d - y0) / dy));
+            const r1 = Math.min(rows - 1, Math.ceil((Math.max(ay, by) + d - y0) / dy));
+            for (let j = r0; j <= r1; j++) {
+                for (let i = c0; i <= c1; i++) {
+                    const px = x0 + i * dx - ax, py = y0 + j * dy - ay;
+                    const t = len2 > 0 ? Math.min(Math.max((px * ux + py * uy) / len2, 0), 1) : 0;
+                    if (Math.hypot(px - t * ux, py - t * uy) < d) mask[j * cols + i] = 0;
+                }
+            }
+        }
+    }
+
+    /**
+     * Pillar centres (mesh_builder.py pillar_positions): lattice points of spacing
+     * `spacing` in allowed cells, plus one pillar in every connected allowed region the
+     * lattice misses, so each island the cut leaves stands on at least one pillar.
+     */
+    function pillarPositions(allowed, rows, cols, x0, dx, y0, dy, spacing) {
+        const labels = new Int32Array(rows * cols);
+        let count = 0;
+        for (let k = 0; k < labels.length; k++) {
+            if (!allowed[k] || labels[k]) continue;
+            labels[k] = ++count;
+            const stack = [k];
+            while (stack.length) {
+                const c = stack.pop(), i = c % cols, j = (c - i) / cols;
+                for (const [ni, nj] of [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]]) {
+                    if (ni < 0 || nj < 0 || ni >= cols || nj >= rows) continue;
+                    const m = nj * cols + ni;
+                    if (allowed[m] && !labels[m]) { labels[m] = count; stack.push(m); }
+                }
+            }
+        }
+        const picks = [], covered = new Uint8Array(count + 1);
+        if (spacing > 0) {
+            for (let y = y0 + spacing / 2; y < y0 + (rows - 1) * dy; y += spacing) {
+                for (let x = x0 + spacing / 2; x < x0 + (cols - 1) * dx; x += spacing) {
+                    const i = Math.round((x - x0) / dx), j = Math.round((y - y0) / dy);
+                    const label = labels[j * cols + i];
+                    if (label) { picks.push([x0 + i * dx, y0 + j * dy]); covered[label] = 1; }
+                }
+            }
+        }
+        // Regions the lattice missed: the cell closest to the region's centre
+        const si = new Float64Array(count + 1), sj = new Float64Array(count + 1), sn = new Float64Array(count + 1);
+        for (let k = 0; k < labels.length; k++) {
+            const label = labels[k];
+            if (label && !covered[label]) { si[label] += k % cols; sj[label] += Math.floor(k / cols); sn[label]++; }
+        }
+        const best = new Float64Array(count + 1).fill(Infinity), bestK = new Int32Array(count + 1);
+        for (let k = 0; k < labels.length; k++) {
+            const label = labels[k];
+            if (!label || covered[label]) continue;
+            const d = (k % cols - si[label] / sn[label]) ** 2 + (Math.floor(k / cols) - sj[label] / sn[label]) ** 2;
+            if (d < best[label]) { best[label] = d; bestK[label] = k; }
+        }
+        for (let label = 1; label <= count; label++) {
+            if (!covered[label]) picks.push([x0 + (bestK[label] % cols) * dx, y0 + Math.floor(bestK[label] / cols) * dy]);
+        }
+        return picks;
+    }
+
+    /** Closed vertical cylinder from z = 0 to top. */
+    function cylinderMesh(cx, cy, r, top, segments = 16) {
+        const vertices = new Float32Array((2 * segments + 2) * 3);
+        for (let k = 0; k < segments; k++) {
+            const t = 2 * Math.PI * k / segments, x = cx + r * Math.cos(t), y = cy + r * Math.sin(t);
+            vertices.set([x, y, 0], 3 * k);
+            vertices.set([x, y, top], 3 * (segments + k));
+        }
+        const bc = 2 * segments, tc = bc + 1;
+        vertices.set([cx, cy, 0], 3 * bc);
+        vertices.set([cx, cy, top], 3 * tc);
+        const faces = new Uint32Array(segments * 4 * 3);
+        let f = 0;
+        const tri = (a, b, c) => { faces[f++] = a; faces[f++] = b; faces[f++] = c; };
+        for (let i = 0; i < segments; i++) {
+            const j = (i + 1) % segments, ti = segments + i, tj = segments + j;
+            tri(i, j, tj); tri(i, tj, ti);  // side
+            tri(bc, j, i);                  // bottom
+            tri(tc, ti, tj);                // top
+        }
+        return { vertices, faces };
+    }
+
     function rectLoop(x0, y0, x1, y1) {
         return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     }
@@ -476,8 +594,8 @@ export const Relief = (() => {
      * @param wasm   initialised Manifold module, needed only when params.route_mode is 'cut'
      * @param detail optional { center: [x, y] mm or null, size: mm }: build only a square patch of
      *               the terrain (solid block, no frame) at this grid, for the full-resolution inset
-     * @returns { terrain, route, frame, width, height, pieces } with { vertices, faces } bodies
-     *          (route/frame may be null); pieces = connected pieces of the terrain.
+     * @returns { terrain, route, frame, pillars, width, height, pieces } with { vertices, faces } bodies
+     *          (route/frame/pillars may be null); pieces = connected pieces of the terrain.
      *          With detail: { terrain, route, center }.
      */
     function buildModel(lonlat, dem, params, maxGrid, wasm, detail = null) {
@@ -529,10 +647,11 @@ export const Relief = (() => {
         const dxMm = innerW / (cols - 1), dyMm = innerH / (rows - 1);
         const mmPerM = innerW / (bounds[2] - bounds[0]);
 
-        const trackMm = new Float64Array(2 * n);
-        for (let i = 0; i < n; i++) {
-            trackMm[2 * i] = (xy[2 * i] - bounds[0]) * mmPerM + fw;
-            trackMm[2 * i + 1] = (xy[2 * i + 1] - bounds[1]) * mmPerM + fw;
+        const smoothXy = smoothLine(xy, params.route_smooth_m);
+        const trackMm = new Float64Array(smoothXy.length);
+        for (let i = 0; i < smoothXy.length; i += 2) {
+            trackMm[i] = (smoothXy[i] - bounds[0]) * mmPerM + fw;
+            trackMm[i + 1] = (smoothXy[i + 1] - bounds[1]) * mmPerM + fw;
         }
         const routePts = resampleStep(trackMm, params.route_sample_step_m * mmPerM);
         const hasRoute = routePts.length >= 4 && params.route_width_mm > 0 && params.route_height_mm > 0;
@@ -649,6 +768,32 @@ export const Relief = (() => {
             pieces = countPieces(terrain);
         }
 
+        // Pillars under a hollow terrain, so it (and every island the cut leaves) stands on a
+        // flat surface. They avoid the slot and the walls, and reach into the shell.
+        let pillars = null;
+        const pd = params.pillar_diameter_mm;
+        if (hollow && pd > 0) {
+            const inset = shell + pd / 2;
+            const allowed = new Uint8Array(rows * cols);
+            for (let j = 0; j < rows; j++) {
+                const y = fw + j * dyMm;
+                for (let i = 0; i < cols; i++) {
+                    const x = fw + i * dxMm;
+                    allowed[j * cols + i] = round
+                        ? Math.hypot(x - maxDim / 2, y - maxDim / 2) <= innerW / 2 - inset
+                        : x >= fw + inset && x <= fw + innerW - inset && y >= fw + inset && y <= fw + innerH - inset;
+                }
+            }
+            if (cut && hasRoute) clearNear(allowed, routePts, rows, cols, fw, dxMm, fw, dyMm, params.route_width_mm / 2 + pd / 2 + 0.3);
+            const centers = pillarPositions(allowed, rows, cols, fw, dxMm, fw, dyMm, params.pillar_spacing_mm);
+            pillars = mergeBodies(centers.map(([x, y]) => {
+                // Inside the shell over the whole footprint: below the lowest surface point by half the shell
+                let zLow = zAt(x, y);
+                for (let k = 0; k < 8; k++) zLow = Math.min(zLow, zAt(x + pd / 2 * Math.cos(k * Math.PI / 4), y + pd / 2 * Math.sin(k * Math.PI / 4)));
+                return cylinderMesh(x, y, pd / 2, zLow - shell / 2);
+            }));
+        }
+
         let route = null;
         if (hasRoute && !cut) {
             route = routeMesh(routePts, zAt, Math.min(dxMm, dyMm),
@@ -668,7 +813,7 @@ export const Relief = (() => {
             }
         }
 
-        return { terrain, route, frame, width, height, pieces };
+        return { terrain, route, frame, pillars, width, height, pieces };
     }
 
     // ---------- Checks and export ----------

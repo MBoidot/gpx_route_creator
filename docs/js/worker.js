@@ -27,7 +27,7 @@ let track = null;
 let dem = null;
 
 function bodiesOf(model) {
-    return [model.terrain, model.route, model.frame].filter(Boolean);
+    return [model.terrain, model.route, model.frame, model.pillars].filter(Boolean);
 }
 
 self.onmessage = async ({ data: msg }) => {
@@ -52,7 +52,7 @@ self.onmessage = async ({ data: msg }) => {
         } else if (msg.purpose === 'preview') {
             const transfer = bodies.flatMap(b => [b.vertices.buffer, b.faces.buffer]);
             self.postMessage({
-                type: 'preview', id: msg.id, terrain: model.terrain, route: model.route, frame: model.frame,
+                type: 'preview', id: msg.id, terrain: model.terrain, route: model.route, frame: model.frame, pillars: model.pillars,
                 dimensions: [model.width, model.height], faces, seconds, pieces: model.pieces, grid: msg.grid,
             }, transfer);
         } else {
