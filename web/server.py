@@ -31,13 +31,16 @@ from parameter import (
     ROUTE_HEIGHT_MM,
     ROUTE_SAMPLE_STEP_M,
     ROUTE_PROFILE,
+    ROUTE_MODE,
     MODEL_SHAPE,
+    SHELL_MODE,
+    SHELL_MM,
     FRAME_WIDTH_MM,
     FRAME_HEIGHT_MM,
     MAX_GRID,
     OUTPUT_DIR,
 )
-from modules.mesh_builder import ROUTE_PROFILES, MODEL_SHAPES
+from modules.mesh_builder import ROUTE_PROFILES, MODEL_SHAPES, SHELL_MODES, ROUTE_MODES
 
 UPLOAD_DIR = WEB_DIR / 'uploads'
 EXPORT_DIR = PROJECT_ROOT / OUTPUT_DIR
@@ -45,7 +48,8 @@ PREVIEW_GRID = 150  # cells along the longest side; compute_grid_dimensions enfo
 
 # Changing these does not alter the preview, so they don't trigger a rebuild
 EXPORT_ONLY_PARAMS = {'max_grid'}
-CHOICE_PARAMS = {'route_profile': ROUTE_PROFILES, 'model_shape': MODEL_SHAPES}
+CHOICE_PARAMS = {'route_profile': ROUTE_PROFILES, 'model_shape': MODEL_SHAPES,
+                 'shell_mode': SHELL_MODES, 'route_mode': ROUTE_MODES}
 
 
 class AppState:
@@ -65,6 +69,9 @@ class AppState:
             'route_height_mm': ROUTE_HEIGHT_MM,
             'route_sample_step_m': ROUTE_SAMPLE_STEP_M,
             'route_profile': ROUTE_PROFILE,
+            'route_mode': ROUTE_MODE,
+            'shell_mode': SHELL_MODE,
+            'shell_mm': SHELL_MM,
             'frame_width_mm': FRAME_WIDTH_MM,
             'frame_height_mm': FRAME_HEIGHT_MM,
             'max_grid': MAX_GRID,
@@ -122,8 +129,8 @@ def build_model(gpx_path, dem_path, params, max_grid):
     from modules.geometry import compute_bounds, compute_grid_dimensions
     from modules.topography import read_dem_reprojected
     from modules.mesh_builder import (
-        make_mesh, make_terrain_mesh, disc_grid, build_route_mesh,
-        make_frame_mesh, rect_loop, circle_loop,
+        make_terrain_mesh, make_shell_mesh, offset_below, groove_depth, disc_grid,
+        build_route_mesh, make_frame_mesh, rect_loop, circle_loop, MIN_FLOOR_MM,
     )
 
     lonlat = load_gpx(gpx_path)
@@ -176,28 +183,52 @@ def build_model(gpx_path, dem_path, params, max_grid):
 
     # DEM rows run north->south; mesh y grows northward
     z = z[::-1, :]
-    sea_mask = sea_mask[::-1, :]
 
     # Terrain occupies the inner area [fw, size - fw]
     x_mm = np.linspace(fw, fw + inner_w, cols)
     y_mm = np.linspace(fw, fw + inner_h, rows)
+    dx, dy = x_mm[1] - x_mm[0], y_mm[1] - y_mm[0]
     mm_per_m = inner_w / (bounds[2] - bounds[0])
-
-    if round_shape:
-        r_mm = inner_w / 2
-        xx, yy = disc_grid(cols, r_mm, max_dim / 2, max_dim / 2)
-        zz = RegularGridInterpolator((y_mm, x_mm), z)(np.column_stack([yy.ravel(), xx.ravel()]))
-        terrain = make_terrain_mesh(xx, yy, zz.reshape(xx.shape))
-    else:
-        terrain = make_mesh(z, x_mm, y_mm, params['base_mm'], sea_mask, 0.0)
-    terrain.remove_unreferenced_vertices()
 
     route_xy_mm = resample_line(
         (xy - [bounds[0], bounds[1]]) * mm_per_m + fw,
         params['route_sample_step_m'] * mm_per_m
     )
+    has_route = len(route_xy_mm) >= 2 and params['route_width_mm'] > 0 and params['route_height_mm'] > 0
+    engraved = params['route_mode'] == 'engraved'
+    hollow = params['shell_mode'] == 'hollow'
+    shell = params['shell_mm']
+
+    # Cavity ceiling: offset of the surface before engraving, so the groove thins the shell
+    floor = 0.0
+    if hollow:
+        if min(inner_w, inner_h) < 2 * shell + 5:
+            raise ValueError("Shell is too thick for the model size")
+        z_in = np.maximum(offset_below(z, dx, dy, shell), MIN_FLOOR_MM)
+        floor = z_in
+    z_top = z
+    if engraved and has_route:
+        groove = groove_depth(route_xy_mm, x_mm, y_mm, params['route_width_mm'],
+                              params['route_height_mm'], params['route_profile'])
+        z_top = np.maximum(z - groove, floor + MIN_FLOOR_MM)
+
+    def surface(xx, yy, grid):
+        zz = RegularGridInterpolator((y_mm, x_mm), grid)(np.column_stack([yy.ravel(), xx.ravel()]))
+        return xx, yy, zz.reshape(xx.shape)
+
+    if round_shape:
+        c, r_mm = max_dim / 2, inner_w / 2
+        outer = surface(*disc_grid(cols, r_mm, c, c), z_top)
+        inner = surface(*disc_grid(cols, r_mm - shell, c, c), z_in) if hollow else None
+    else:
+        outer = (*np.meshgrid(x_mm, y_mm), z_top)
+        inner = surface(*np.meshgrid(np.linspace(fw + shell, fw + inner_w - shell, cols),
+                                     np.linspace(fw + shell, fw + inner_h - shell, rows)), z_in) if hollow else None
+    terrain = make_shell_mesh(outer, inner) if hollow else make_terrain_mesh(*outer)
+    terrain.remove_unreferenced_vertices()
+
     route = None
-    if len(route_xy_mm) >= 2 and params['route_width_mm'] > 0 and params['route_height_mm'] > 0:
+    if has_route and not engraved:
         route = build_route_mesh(route_xy_mm, z, x_mm, y_mm,
                                  params['route_width_mm'], params['route_height_mm'],
                                  params['route_profile'])
@@ -211,8 +242,8 @@ def build_model(gpx_path, dem_path, params, max_grid):
             frame = make_frame_mesh(circle_loop(c, c, c), circle_loop(c, c, c - fw - overlap), z_top)
         else:
             frame = make_frame_mesh(rect_loop(0, 0, width_mm, height_mm),
-                                    rect_loop(fw - overlap, fw - overlap,
-                                              width_mm - fw + overlap, height_mm - fw + overlap),
+                                    rect_loop(fw + overlap, fw + overlap,
+                                              width_mm - fw - overlap, height_mm - fw - overlap),
                                     z_top)
 
     return terrain, route, frame, width_mm, height_mm

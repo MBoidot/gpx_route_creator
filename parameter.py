@@ -15,6 +15,10 @@ MODEL_SHAPE = "rect"  # "rect" | "round" (disc centred on the track, diameter = 
 FRAME_WIDTH_MM = 0.0
 FRAME_HEIGHT_MM = 3.0  # above the top of the base plate
 
+# Hollow terrain: shell open from below (e.g. for a light underneath)
+SHELL_MODE = "solid"  # "solid" | "hollow"
+SHELL_MM = 1.6        # shell thickness, measured perpendicular to the surface
+
 # Relief Parameters
 RELIEF_MM = 12.0
 VERTICAL_EXAGGERATION = 1.5
@@ -27,6 +31,7 @@ ROUTE_WIDTH_MM = 1.2
 ROUTE_HEIGHT_MM = 1.0
 ROUTE_SAMPLE_STEP_M = 80.0
 ROUTE_PROFILE = "round"  # "round": cylinder (diameter = width) | "rect": box (width x height)
+ROUTE_MODE = "raised"    # "raised": solid on the surface | "engraved": groove, depth = ROUTE_HEIGHT_MM
 
 # Grid Parameters
 MAX_GRID = 700

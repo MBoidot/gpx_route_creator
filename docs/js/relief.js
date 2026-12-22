@@ -9,6 +9,7 @@
 
 const Relief = (() => {
     const FRAME_OVERLAP_MM = 0.5;      // frame reaches over the terrain edge so the slicer can merge them
+    const MIN_FLOOR_MM = 0.4;          // material always left under the groove and above the cavity's open bottom
     const WGS84 = '+proj=longlat +datum=WGS84 +no_defs';
 
     // ---------- Coordinates ----------
@@ -185,6 +186,102 @@ const Relief = (() => {
             tri(n + v0, n + v1, v1); tri(n + v0, v1, v0);    // walls
         }
         return { vertices, faces };
+    }
+
+    /**
+     * Shell open from below (mesh_builder.py make_shell_mesh): terrain surface on top,
+     * cavity ceiling inside, joined by a flat ring at z = 0. Both grids are rows x cols
+     * {xx, yy, zz}; the inner perimeter lies inside the outer one.
+     */
+    function shellMesh(outer, inner, rows, cols) {
+        const n = rows * cols;
+        const per = [];
+        for (let c = 0; c < cols; c++) per.push(c);
+        for (let r = 1; r < rows; r++) per.push(r * cols + cols - 1);
+        for (let c = cols - 2; c >= 0; c--) per.push((rows - 1) * cols + c);
+        for (let r = rows - 2; r > 0; r--) per.push(r * cols);
+        const p = per.length;
+
+        const vertices = new Float32Array((2 * n + 2 * p) * 3);
+        [outer, inner].forEach((g, s) => {
+            for (let k = 0; k < n; k++) vertices.set([g.xx[k], g.yy[k], g.zz[k]], 3 * (s * n + k));
+            for (let k = 0; k < p; k++) vertices.set([g.xx[per[k]], g.yy[per[k]], 0], 3 * (2 * n + s * p + k));
+        });
+
+        const cells = (rows - 1) * (cols - 1);
+        const faces = new Uint32Array((cells * 4 + p * 6) * 3);
+        let f = 0;
+        const tri = (a, b, c) => { faces[f++] = a; faces[f++] = b; faces[f++] = c; };
+        for (let r = 0; r < rows - 1; r++) {
+            for (let c = 0; c < cols - 1; c++) {
+                const a = r * cols + c, b = a + 1, cc = a + cols, d = cc + 1;
+                tri(a, b, d); tri(a, d, cc);                  // top
+                tri(n + a, n + d, n + b); tri(n + a, n + cc, n + d);  // cavity ceiling
+            }
+        }
+        for (let k = 0; k < p; k++) {
+            const k1 = (k + 1) % p;
+            const ob = 2 * n + k, ob1 = 2 * n + k1, ib = 2 * n + p + k, ib1 = 2 * n + p + k1;
+            tri(ob, ob1, per[k1]); tri(ob, per[k1], per[k]);              // outer wall
+            tri(ib, n + per[k1], ib1); tri(ib, n + per[k], n + per[k1]);  // inner wall
+            tri(ob, ib1, ob1); tri(ob, ib, ib1);                          // bottom ring
+        }
+        return { vertices, faces };
+    }
+
+    /** Surface `t` below the height field z (erosion by a ball, mesh_builder.py offset_below). */
+    function offsetBelow(z, rows, cols, dx, dy, t) {
+        const ki = Math.floor(t / dy), kj = Math.floor(t / dx);
+        const offsets = [];
+        for (let di = -ki; di <= ki; di++) {
+            for (let dj = -kj; dj <= kj; dj++) {
+                const d2 = (di * dy) ** 2 + (dj * dx) ** 2;
+                if (d2 < t * t) offsets.push([di, dj, Math.sqrt(t * t - d2)]);
+            }
+        }
+        const out = new Float64Array(z.length);
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                let m = z[r * cols + c] - t;
+                for (const [di, dj, h] of offsets) {
+                    const rr = Math.min(Math.max(r + di, 0), rows - 1);
+                    const cc = Math.min(Math.max(c + dj, 0), cols - 1);
+                    const v = z[rr * cols + cc] - h;
+                    if (v < m) m = v;
+                }
+                out[r * cols + c] = m;
+            }
+        }
+        return out;
+    }
+
+    /** Groove depth at each grid node (mesh_builder.py groove_depth): flat ("rect") or rounded bottom. */
+    function grooveDepth(track, rows, cols, x0, dx, y0, dy, widthMm, depthMm, profileName) {
+        const r = widthMm / 2;
+        const dist = new Float64Array(rows * cols).fill(Infinity);
+        for (let s = 2; s < track.length; s += 2) {
+            const ax = track[s - 2], ay = track[s - 1], bx = track[s], by = track[s + 1];
+            const ux = bx - ax, uy = by - ay, len2 = ux * ux + uy * uy;
+            const c0 = Math.max(0, Math.floor((Math.min(ax, bx) - r - x0) / dx));
+            const c1 = Math.min(cols - 1, Math.ceil((Math.max(ax, bx) + r - x0) / dx));
+            const r0 = Math.max(0, Math.floor((Math.min(ay, by) - r - y0) / dy));
+            const r1 = Math.min(rows - 1, Math.ceil((Math.max(ay, by) + r - y0) / dy));
+            for (let j = r0; j <= r1; j++) {
+                const py = y0 + j * dy;
+                for (let i = c0; i <= c1; i++) {
+                    const px = x0 + i * dx;
+                    const t = len2 > 0 ? Math.min(Math.max(((px - ax) * ux + (py - ay) * uy) / len2, 0), 1) : 0;
+                    const d = Math.hypot(px - ax - t * ux, py - ay - t * uy);
+                    if (d < dist[j * cols + i]) dist[j * cols + i] = d;
+                }
+            }
+        }
+        const depth = new Float64Array(rows * cols);
+        for (let k = 0; k < depth.length; k++) {
+            if (dist[k] >= r) continue;
+            depth[k] = profileName === 'round' ? depthMm * Math.sqrt(1 - (dist[k] / r) ** 2) : depthMm;
+        }
+        return depth;
     }
 
     function rectLoop(x0, y0, x1, y1) {
@@ -380,44 +477,66 @@ const Relief = (() => {
 
         // Terrain occupies the inner area [fw, size - fw]
         const dxMm = innerW / (cols - 1), dyMm = innerH / (rows - 1);
-        const zAt = gridInterpolator(z, cols, rows, fw, dxMm, fw, dyMm);
         const mmPerM = innerW / (bounds[2] - bounds[0]);
 
-        let terrain;
-        if (round) {
-            // Square grid mapped onto a disc (elliptical mapping, mesh_builder.py disc_grid)
-            const g = cols, c = maxDim / 2, r = innerW / 2;
-            const xx = new Float64Array(g * g), yy = new Float64Array(g * g), zz = new Float64Array(g * g);
-            for (let j = 0; j < g; j++) {
-                const v = -1 + 2 * j / (g - 1);
-                for (let i = 0; i < g; i++) {
-                    const u = -1 + 2 * i / (g - 1);
-                    const k = j * g + i;
-                    xx[k] = c + r * u * Math.sqrt(1 - v * v / 2);
-                    yy[k] = c + r * v * Math.sqrt(1 - u * u / 2);
-                    zz[k] = zAt(xx[k], yy[k]);
-                }
-            }
-            terrain = terrainMesh(xx, yy, zz, g, g);
-        } else {
-            const xx = new Float64Array(z.length), yy = new Float64Array(z.length);
-            for (let j = 0; j < rows; j++) {
-                for (let i = 0; i < cols; i++) {
-                    xx[j * cols + i] = fw + i * dxMm;
-                    yy[j * cols + i] = fw + j * dyMm;
-                }
-            }
-            terrain = terrainMesh(xx, yy, z, rows, cols);
-        }
-
-        let route = null;
         const trackMm = new Float64Array(2 * n);
         for (let i = 0; i < n; i++) {
             trackMm[2 * i] = (xy[2 * i] - bounds[0]) * mmPerM + fw;
             trackMm[2 * i + 1] = (xy[2 * i + 1] - bounds[1]) * mmPerM + fw;
         }
         const routePts = resampleStep(trackMm, params.route_sample_step_m * mmPerM);
-        if (routePts.length >= 4 && params.route_width_mm > 0 && params.route_height_mm > 0) {
+        const hasRoute = routePts.length >= 4 && params.route_width_mm > 0 && params.route_height_mm > 0;
+        const engraved = params.route_mode === 'engraved';
+        const hollow = params.shell_mode === 'hollow';
+        const shell = params.shell_mm;
+
+        // Cavity ceiling: offset of the surface before engraving, so the groove thins the shell
+        let zIn = null;
+        if (hollow) {
+            if (Math.min(innerW, innerH) < 2 * shell + 5) throw new Error('Shell is too thick for the model size');
+            zIn = offsetBelow(z, rows, cols, dxMm, dyMm, shell);
+            for (let k = 0; k < zIn.length; k++) zIn[k] = Math.max(zIn[k], MIN_FLOOR_MM);
+        }
+        let zTop = z;
+        if (engraved && hasRoute) {
+            const groove = grooveDepth(routePts, rows, cols, fw, dxMm, fw, dyMm,
+                params.route_width_mm, params.route_height_mm, params.route_profile);
+            zTop = new Float64Array(z.length);
+            for (let k = 0; k < z.length; k++) zTop[k] = Math.max(z[k] - groove[k], (zIn ? zIn[k] : 0) + MIN_FLOOR_MM);
+        }
+        const zAt = gridInterpolator(z, cols, rows, fw, dxMm, fw, dyMm);
+        const topAt = gridInterpolator(zTop, cols, rows, fw, dxMm, fw, dyMm);
+        const inAt = zIn && gridInterpolator(zIn, cols, rows, fw, dxMm, fw, dyMm);
+
+        // Surface grid {xx, yy, zz}: square mapped onto a disc (elliptical mapping,
+        // mesh_builder.py disc_grid) or the rectangle [x0, x1] x [y0, y1]
+        const surface = (gRows, gCols, place, heightAt) => {
+            const m = gRows * gCols;
+            const g = { xx: new Float64Array(m), yy: new Float64Array(m), zz: new Float64Array(m) };
+            for (let j = 0; j < gRows; j++) {
+                for (let i = 0; i < gCols; i++) {
+                    const k = j * gCols + i;
+                    [g.xx[k], g.yy[k]] = place(i / (gCols - 1), j / (gRows - 1));
+                    g.zz[k] = heightAt(g.xx[k], g.yy[k]);
+                }
+            }
+            return g;
+        };
+        const discPlace = r => (s, t) => {
+            const c = maxDim / 2, u = 2 * s - 1, v = 2 * t - 1;
+            return [c + r * u * Math.sqrt(1 - v * v / 2), c + r * v * Math.sqrt(1 - u * u / 2)];
+        };
+        const rectPlace = d => (s, t) => [fw + d + s * (innerW - 2 * d), fw + d + t * (innerH - 2 * d)];
+
+        const [gRows, gCols] = round ? [cols, cols] : [rows, cols];
+        const place = d => round ? discPlace(innerW / 2 - d) : rectPlace(d);
+        const outer = surface(gRows, gCols, place(0), topAt);
+        const terrain = hollow
+            ? shellMesh(outer, surface(gRows, gCols, place(shell), inAt), gRows, gCols)
+            : terrainMesh(outer.xx, outer.yy, outer.zz, gRows, gCols);
+
+        let route = null;
+        if (hasRoute && !engraved) {
             route = routeMesh(routePts, zAt, Math.min(dxMm, dyMm),
                 params.route_width_mm, params.route_height_mm, params.route_profile);
         }
@@ -425,13 +544,13 @@ const Relief = (() => {
         let frame = null;
         if (fw > 0) {
             const overlap = Math.min(FRAME_OVERLAP_MM, fw / 2);
-            const zTop = params.base_mm + params.frame_height_mm;
+            const frameTop = params.base_mm + params.frame_height_mm;
             if (round) {
                 const c = maxDim / 2;
-                frame = frameMesh(circleLoop(c, c, c), circleLoop(c, c, c - fw - overlap), zTop);
+                frame = frameMesh(circleLoop(c, c, c), circleLoop(c, c, c - fw - overlap), frameTop);
             } else {
                 frame = frameMesh(rectLoop(0, 0, width, height),
-                    rectLoop(fw - overlap, fw - overlap, width - fw + overlap, height - fw + overlap), zTop);
+                    rectLoop(fw + overlap, fw + overlap, width - fw - overlap, height - fw - overlap), frameTop);
             }
         }
 

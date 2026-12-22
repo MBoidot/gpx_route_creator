@@ -27,6 +27,9 @@ const DEFAULTS = {
     route_sample_step_m: 80,
     frame_width_mm: 0,
     frame_height_mm: 3,
+    shell_mode: 'solid',
+    shell_mm: 1.6,
+    route_mode: 'raised',
     max_grid: 700,
 };
 const PREVIEW_GRID = 150;
@@ -41,6 +44,11 @@ const PARAM_SECTIONS = [
         { key: 'max_dimension_mm', label: 'Max dimension', unit: 'mm', min: 50, max: 1000, step: 10, dec: 0 },
         { key: 'margin_km', label: 'Margin', unit: 'km', min: 0, max: 50, step: 0.5, dec: 1 },
         { key: 'base_mm', label: 'Base thickness', unit: 'mm', min: 1, max: 20, step: 0.5, dec: 1 },
+        { key: 'shell_mode', type: 'switch', label: 'Body',
+          options: [['solid', '■ Solid'], ['hollow', '□ Hollow']],
+          hint: 'Hollow: shell open from below, uses much less material. Put a light underneath for a glow effect. The frame stays solid.' },
+        { key: 'shell_mm', label: 'Shell thickness', unit: 'mm', min: 0.8, max: 5, step: 0.1, dec: 1,
+          hint: 'Measured perpendicular to the surface. About 1–2 mm of white or translucent filament lets light through.' },
     ]},
     { title: 'Relief', params: [
         { key: 'relief_mm', label: 'Relief', unit: 'mm', min: 1, max: 50, step: 1, dec: 0 },
@@ -48,9 +56,12 @@ const PARAM_SECTIONS = [
         { key: 'sea_level_m', label: 'Sea level', unit: 'm', min: -100, max: 100, step: 1, dec: 0 },
     ]},
     { title: 'Route', params: [
+        { key: 'route_mode', type: 'switch', label: 'Route',
+          options: [['raised', '▲ Raised'], ['engraved', '▼ Engraved']],
+          hint: 'Raised: solid centred on the surface (half above, half below), merged by the slicer. Engraved: groove in the terrain; on a hollow body at least 0.4 mm stays under it, so the track glows brightest.' },
         { key: 'route_profile', type: 'switch', label: 'Profile',
           options: [['round', '● Round'], ['rect', '■ Rectangular']],
-          hint: 'Closed solid centred on the surface: half above, half below. The slicer merges it with the terrain.' },
+          hint: 'Engraved: round gives a rounded groove bottom, rectangular a flat one.' },
         { key: 'route_width_mm', label: 'Route width', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
         { key: 'route_height_mm', label: 'Route height', unit: 'mm', min: 0.1, max: 5, step: 0.1, dec: 1 },
         { key: 'route_sample_step_m', label: 'Route sample step', unit: 'm', min: 10, max: 500, step: 10, dec: 0 },
@@ -157,11 +168,19 @@ function setEnabled(key, enabled) {
 }
 
 // Labels and enabled state that depend on another parameter's value
+const currentParams = {};
 function onParamChange(key, value) {
-    if (key === 'route_profile') {
+    currentParams[key] = value;
+    if (key === 'route_profile' || key === 'route_mode') {
+        const round = currentParams.route_profile === 'round';
+        const engraved = currentParams.route_mode === 'engraved';
         document.querySelector('label[for="p-route_width_mm"]').textContent =
-            value === 'round' ? 'Route diameter' : 'Route width';
-        setEnabled('route_height_mm', value !== 'round');
+            engraved ? 'Groove width' : round ? 'Route diameter' : 'Route width';
+        document.querySelector('label[for="p-route_height_mm"]').textContent =
+            engraved ? 'Groove depth' : 'Route height';
+        setEnabled('route_height_mm', engraved || !round);
+    } else if (key === 'shell_mode') {
+        setEnabled('shell_mm', value === 'hollow');
     } else if (key === 'model_shape') {
         document.querySelector('label[for="p-max_dimension_mm"]').textContent =
             value === 'round' ? 'Diameter' : 'Max dimension';

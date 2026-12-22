@@ -10,6 +10,9 @@ import trimesh
 
 
 MODEL_SHAPES = ("rect", "round")
+SHELL_MODES = ("solid", "hollow")
+ROUTE_MODES = ("raised", "engraved")
+MIN_FLOOR_MM = 0.4  # material always left under the groove and above the cavity's open bottom
 
 
 def make_terrain_mesh(xx, yy, zz):
@@ -48,6 +51,104 @@ def make_terrain_mesh(xx, yy, zz):
         np.column_stack([n + v0, n + v1, v1]), np.column_stack([n + v0, v1, v0]),  # parois
     ])
     return trimesh.Trimesh(vertices=np.vstack([top, bottom]), faces=faces, process=True)
+
+
+def _grid_topology(rows, cols):
+    """Top-surface triangles (CCW seen from above) and CCW perimeter of a grid."""
+    idx = np.arange(rows * cols).reshape(rows, cols)
+    a, b = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel()
+    c, d = idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
+    top = np.vstack([np.column_stack([a, b, d]), np.column_stack([a, d, c])])
+    perimeter = np.concatenate([
+        idx[0, :], idx[1:, -1], idx[-1, -2::-1], idx[-2:0:-1, 0]
+    ])
+    return top, perimeter
+
+
+def make_shell_mesh(outer, inner):
+    """
+    Coque ouverte par le dessous : solide fermé entre la surface du terrain et
+    le plafond d'une cavité, reliés par une couronne plate à z=0.
+
+    Args:
+        outer: (xx, yy, zz) de la surface extérieure, grilles (rows, cols)
+        inner: (xx, yy, zz) du plafond de la cavité, même forme ; son contour
+            doit être à l'intérieur de celui de `outer` (même sens trigonométrique)
+
+    Returns:
+        trimesh.Trimesh: Solide fermé, normales sortantes
+    """
+    rows, cols = outer[2].shape
+    n = rows * cols
+    top, per = _grid_topology(rows, cols)
+    p = len(per)
+    vertices = np.vstack([
+        np.column_stack([g.ravel() for g in outer]),
+        np.column_stack([g.ravel() for g in inner]),
+        np.column_stack([outer[0].ravel()[per], outer[1].ravel()[per], np.zeros(p)]),
+        np.column_stack([inner[0].ravel()[per], inner[1].ravel()[per], np.zeros(p)]),
+    ])
+    k = np.arange(p)
+    k1 = (k + 1) % p
+    ob, ib = 2 * n + k, 2 * n + p + k
+    ob1, ib1 = 2 * n + k1, 2 * n + p + k1
+    faces = np.vstack([
+        top,                                                                   # dessus
+        n + top[:, ::-1],                                                      # plafond de la cavité
+        np.column_stack([ob, ob1, per[k1]]), np.column_stack([ob, per[k1], per]),             # paroi extérieure
+        np.column_stack([ib, n + per[k1], ib1]), np.column_stack([ib, n + per, n + per[k1]]),  # paroi intérieure
+        np.column_stack([ob, ib1, ob1]), np.column_stack([ob, ib, ib1]),       # couronne du dessous
+    ])
+    return trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+
+
+def offset_below(z, dx, dy, thickness):
+    """
+    Surface située à `thickness` sous la surface z (érosion par une boule) :
+    l'épaisseur reste constante perpendiculairement aux pentes.
+
+    Args:
+        z: Altitudes (rows, cols) en mm sur une grille régulière
+        dx, dy: Pas de la grille en mm (colonnes, lignes)
+        thickness: Épaisseur en mm
+    """
+    rows, cols = z.shape
+    ki, kj = int(thickness // dy), int(thickness // dx)
+    padded = np.pad(z, ((ki, ki), (kj, kj)), mode='edge')
+    out = z - thickness
+    for di in range(-ki, ki + 1):
+        for dj in range(-kj, kj + 1):
+            d2 = (di * dy) ** 2 + (dj * dx) ** 2
+            if d2 >= thickness ** 2:
+                continue
+            shifted = padded[ki + di:ki + di + rows, kj + dj:kj + dj + cols]
+            np.minimum(out, shifted - np.sqrt(thickness ** 2 - d2), out=out)
+    return out
+
+
+def groove_depth(route_xy_mm, x_mm, y_mm, width_mm, depth_mm, profile="round"):
+    """
+    Profondeur de la rainure du tracé en chaque point de la grille.
+
+    "rect" : fond plat ; "round" : fond arrondi (demi-ellipse de largeur width_mm).
+    """
+    from scipy.spatial import cKDTree
+    from shapely.geometry import LineString
+
+    r = width_mm / 2
+    line = LineString(route_xy_mm)
+    count = max(2, int(np.ceil(line.length / (r / 8))) + 1)
+    pts = np.array([line.interpolate(float(s)).coords[0] for s in np.linspace(0, line.length, count)])
+    xx, yy = np.meshgrid(x_mm, y_mm)
+    dist, _ = cKDTree(pts).query(np.column_stack([xx.ravel(), yy.ravel()]), distance_upper_bound=r)
+    dist = dist.reshape(xx.shape)
+    inside = np.isfinite(dist)
+    depth = np.zeros_like(xx)
+    if profile == "round":
+        depth[inside] = depth_mm * np.sqrt(np.clip(1 - (dist[inside] / r) ** 2, 0, 1))
+    else:
+        depth[inside] = depth_mm
+    return depth
 
 
 def disc_grid(n, radius, cx, cy):
