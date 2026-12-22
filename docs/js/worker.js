@@ -54,6 +54,7 @@ self.onmessage = async ({ data: msg }) => {
             self.postMessage({
                 type: 'preview', id: msg.id, terrain: model.terrain, route: model.route, frame: model.frame, pillars: model.pillars,
                 dimensions: [model.width, model.height], faces, seconds, pieces: model.pieces, grid: msg.grid,
+                lowpoly: msg.params.surface_style === 'lowpoly',
             }, transfer);
         } else {
             const checks = bodies.map(Relief.checkClosed);

@@ -13,6 +13,8 @@ export const Relief = (() => {
     const MIN_FLOOR_MM = 0.4;          // lowest cavity ceiling, so the cavity never touches z = 0
     const MIN_GRID = 20;               // fewest grid cells along any side
     const DETAIL_STATS_GRID = 200;     // coarse grid giving the relief scaling of a detail patch
+    const LOWPOLY_SAMPLE_GRID = 400;   // elevation grid under the low poly facets
+    const LOWPOLY_JITTER = 0.3;        // random shift of the facet corners, in cells (< 0.5 keeps quads convex)
     const WGS84 = '+proj=longlat +datum=WGS84 +no_defs';
 
     // ---------- Coordinates ----------
@@ -184,7 +186,7 @@ export const Relief = (() => {
     // ---------- Meshes ----------
 
     /** Closed solid from a structured grid of surface points (mesh_builder.py make_terrain_mesh). */
-    function terrainMesh(xx, yy, zz, rows, cols) {
+    function terrainMesh(xx, yy, zz, rows, cols, flips = null) {
         const n = rows * cols;
         const vertices = new Float32Array(n * 6);
         for (let k = 0; k < n; k++) {
@@ -206,7 +208,8 @@ export const Relief = (() => {
         for (let r = 0; r < rows - 1; r++) {
             for (let c = 0; c < cols - 1; c++) {
                 const a = r * cols + c, b = a + 1, cc = a + cols, d = cc + 1;
-                tri(a, b, d); tri(a, d, cc);                  // top
+                // top; flips[cell] splits the quad along the other diagonal
+                if (flips && flips[r * (cols - 1) + c]) { tri(a, b, cc); tri(b, d, cc); } else { tri(a, b, d); tri(a, d, cc); }
                 tri(n + a, n + d, n + b); tri(n + a, n + cc, n + d);  // bottom
             }
         }
@@ -222,7 +225,7 @@ export const Relief = (() => {
      * cavity ceiling inside, joined by a flat ring at z = 0. Both grids are rows x cols
      * {xx, yy, zz}; the inner perimeter lies inside the outer one.
      */
-    function shellMesh(outer, inner, rows, cols) {
+    function shellMesh(outer, inner, rows, cols, flips = null) {
         const n = rows * cols;
         const per = [];
         for (let c = 0; c < cols; c++) per.push(c);
@@ -244,7 +247,8 @@ export const Relief = (() => {
         for (let r = 0; r < rows - 1; r++) {
             for (let c = 0; c < cols - 1; c++) {
                 const a = r * cols + c, b = a + 1, cc = a + cols, d = cc + 1;
-                tri(a, b, d); tri(a, d, cc);                  // top
+                // top; flips[cell] splits the quad along the other diagonal
+                if (flips && flips[r * (cols - 1) + c]) { tri(a, b, cc); tri(b, d, cc); } else { tri(a, b, d); tri(a, d, cc); }
                 tri(n + a, n + d, n + b); tri(n + a, n + cc, n + d);  // cavity ceiling
             }
         }
@@ -481,6 +485,89 @@ export const Relief = (() => {
         return { vertices, faces };
     }
 
+    // ---------- Low poly ----------
+
+    /** Deterministic pseudo-random number in [0, 1) for grid node (i, j). */
+    function hash01(i, j, k) {
+        let h = (i * 374761393 + j * 668265263 + k * 1442695041) | 0;
+        h = Math.imul(h ^ (h >>> 13), 1274126177);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    }
+
+    /** Wrap a (s, t) -> (x, y) placement so interior nodes of a rows x cols grid move randomly. */
+    function jittered(place, rows, cols) {
+        return (s, t) => {
+            const i = Math.round(s * (cols - 1)), j = Math.round(t * (rows - 1));
+            if (i === 0 || j === 0 || i === cols - 1 || j === rows - 1) return place(s, t);
+            return place(s + (hash01(i, j, 1) - 0.5) * 2 * LOWPOLY_JITTER / (cols - 1),
+                         t + (hash01(i, j, 2) - 0.5) * 2 * LOWPOLY_JITTER / (rows - 1));
+        };
+    }
+
+    /**
+     * For each quad of the surface grid, 1 if it should be split along the b-c diagonal:
+     * the diagonal whose midpoint is closer to the true height at the quad centre, so
+     * the facets follow ridges and valleys.
+     */
+    function chooseDiagonals(g, rows, cols, heightAt) {
+        const flips = new Uint8Array((rows - 1) * (cols - 1));
+        for (let r = 0; r < rows - 1; r++) {
+            for (let c = 0; c < cols - 1; c++) {
+                const a = r * cols + c, b = a + 1, cc = a + cols, d = cc + 1;
+                const h = heightAt((g.xx[a] + g.xx[b] + g.xx[cc] + g.xx[d]) / 4, (g.yy[a] + g.yy[b] + g.yy[cc] + g.yy[d]) / 4);
+                flips[r * (cols - 1) + c] = Math.abs((g.zz[b] + g.zz[cc]) / 2 - h) < Math.abs((g.zz[a] + g.zz[d]) / 2 - h) ? 1 : 0;
+            }
+        }
+        return flips;
+    }
+
+    /** Write the height of the triangulated surface g into the regular grid z (nodes it covers). */
+    function rasterizeSurface(g, flips, rows, cols, z, zCols, zRows, x0, dx, y0, dy) {
+        const triangle = (p, q, w) => {
+            const ax = g.xx[p], ay = g.yy[p], bx = g.xx[q], by = g.yy[q], cx = g.xx[w], cy = g.yy[w];
+            const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+            if (Math.abs(det) < 1e-12) return;
+            const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / dx)), i1 = Math.min(zCols - 1, Math.floor((Math.max(ax, bx, cx) - x0) / dx));
+            const j0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - y0) / dy)), j1 = Math.min(zRows - 1, Math.floor((Math.max(ay, by, cy) - y0) / dy));
+            for (let j = j0; j <= j1; j++) {
+                const y = y0 + j * dy;
+                for (let i = i0; i <= i1; i++) {
+                    const x = x0 + i * dx;
+                    const l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
+                    const l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
+                    const l3 = 1 - l1 - l2;
+                    if (l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9) z[j * zCols + i] = l1 * g.zz[p] + l2 * g.zz[q] + l3 * g.zz[w];
+                }
+            }
+        };
+        for (let r = 0; r < rows - 1; r++) {
+            for (let c = 0; c < cols - 1; c++) {
+                const a = r * cols + c, b = a + 1, cc = a + cols, d = cc + 1;
+                if (flips[r * (cols - 1) + c]) { triangle(a, b, cc); triangle(b, d, cc); } else { triangle(a, b, d); triangle(a, d, cc); }
+            }
+        }
+    }
+
+    /** Minimum of z over a (2 ri + 1) x (2 rj + 1) window around each node (separable). */
+    function minFilter(z, rows, cols, ri, rj) {
+        const tmp = new Float64Array(z.length), out = new Float64Array(z.length);
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                let m = Infinity;
+                for (let k = Math.max(0, c - rj); k <= Math.min(cols - 1, c + rj); k++) m = Math.min(m, z[r * cols + k]);
+                tmp[r * cols + c] = m;
+            }
+        }
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                let m = Infinity;
+                for (let k = Math.max(0, r - ri); k <= Math.min(rows - 1, r + ri); k++) m = Math.min(m, tmp[k * cols + c]);
+                out[r * cols + c] = m;
+            }
+        }
+        return out;
+    }
+
     function rectLoop(x0, y0, x1, y1) {
         return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     }
@@ -642,8 +729,10 @@ export const Relief = (() => {
         if (Math.min(innerW, innerH) < 10) throw new Error('Frame is too wide for the model size');
         if (!round) bounds = computeBounds(xy, params.margin_km, innerW / innerH);
 
-        // Terrain occupies the inner area [fw, size - fw]
-        const [cols, rows] = gridDimensions(innerW, innerH, maxGrid);
+        // Terrain occupies the inner area [fw, size - fw]. Low poly: the grid sets the facets,
+        // which are laid over a finer elevation grid.
+        const lowpoly = params.surface_style === 'lowpoly' && !detail;
+        const [cols, rows] = gridDimensions(innerW, innerH, lowpoly ? Math.max(maxGrid, LOWPOLY_SAMPLE_GRID) : maxGrid);
         const dxMm = innerW / (cols - 1), dyMm = innerH / (rows - 1);
         const mmPerM = innerW / (bounds[2] - bounds[0]);
 
@@ -723,15 +812,7 @@ export const Relief = (() => {
             return { terrain, route, center: [cx, cy] };
         }
         const z = elev.map(toModel);
-
-        let zIn = null;
-        if (hollow) {
-            if (Math.min(innerW, innerH) < 2 * shell + 5) throw new Error('Shell is too thick for the model size');
-            zIn = offsetBelow(z, rows, cols, dxMm, dyMm, shell);
-            for (let k = 0; k < zIn.length; k++) zIn[k] = Math.max(zIn[k], MIN_FLOOR_MM);
-        }
         const zAt = gridInterpolator(z, cols, rows, fw, dxMm, fw, dyMm);
-        const inAt = zIn && gridInterpolator(zIn, cols, rows, fw, dxMm, fw, dyMm);
 
         // Surface grid {xx, yy, zz}: square mapped onto a disc (elliptical mapping,
         // mesh_builder.py disc_grid) or the rectangle [x0, x1] x [y0, y1]
@@ -752,13 +833,40 @@ export const Relief = (() => {
             return [c + r * u * Math.sqrt(1 - v * v / 2), c + r * v * Math.sqrt(1 - u * u / 2)];
         };
         const rectPlace = d => (s, t) => [fw + d + s * (innerW - 2 * d), fw + d + t * (innerH - 2 * d)];
-
-        const [gRows, gCols] = round ? [cols, cols] : [rows, cols];
         const place = d => round ? discPlace(innerW / 2 - d) : rectPlace(d);
-        const outer = surface(gRows, gCols, place(0), zAt);
+
+        let gRows, gCols, outer, flips = null;
+        if (lowpoly) {
+            // Big facets with randomly shifted corners, each quad split along the diagonal that
+            // follows the relief. The elevation grid then takes the facets' heights, so the route,
+            // the pillars and the hollow shell all follow the faceted surface.
+            const [fc, fr] = gridDimensions(innerW, innerH, maxGrid);
+            [gRows, gCols] = round ? [fc, fc] : [fr, fc];
+            outer = surface(gRows, gCols, jittered(place(0), gRows, gCols), zAt);
+            flips = chooseDiagonals(outer, gRows, gCols, zAt);
+            rasterizeSurface(outer, flips, gRows, gCols, z, cols, rows, fw, dxMm, fw, dyMm);
+        } else {
+            [gRows, gCols] = round ? [cols, cols] : [rows, cols];
+            outer = surface(gRows, gCols, place(0), zAt);
+        }
+
+        let zIn = null;
+        if (hollow) {
+            if (Math.min(innerW, innerH) < 2 * shell + 5) throw new Error('Shell is too thick for the model size');
+            zIn = offsetBelow(z, rows, cols, dxMm, dyMm, shell);
+            if (lowpoly) {
+                // The cavity ceiling has the facets' coarse grid too: lower each of its nodes to the
+                // lowest offset height under the facets around it, so it never rises above the offset
+                const cell = Math.max(innerW, innerH) / (Math.max(gRows, gCols) - 1);
+                zIn = minFilter(zIn, rows, cols, Math.ceil(cell / dyMm) + 1, Math.ceil(cell / dxMm) + 1);
+            }
+            for (let k = 0; k < zIn.length; k++) zIn[k] = Math.max(zIn[k], MIN_FLOOR_MM);
+        }
+        const inAt = zIn && gridInterpolator(zIn, cols, rows, fw, dxMm, fw, dyMm);
+
         let terrain = hollow
-            ? shellMesh(outer, surface(gRows, gCols, place(shell), inAt), gRows, gCols)
-            : terrainMesh(outer.xx, outer.yy, outer.zz, gRows, gCols);
+            ? shellMesh(outer, surface(gRows, gCols, place(shell), inAt), gRows, gCols, flips)
+            : terrainMesh(outer.xx, outer.yy, outer.zz, gRows, gCols, flips);
 
         // Slot through the whole terrain along the track: light shines straight through.
         // A track that loops encloses islands, which come out as separate pieces.

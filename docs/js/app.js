@@ -21,6 +21,7 @@ const DEFAULTS = {
     relief_mm: 12,
     vertical_exaggeration: 1.5,
     sea_level_m: 0,
+    surface_style: 'smooth',
     route_profile: 'round',
     route_width_mm: 1.2,
     route_height_mm: 1.0,
@@ -61,6 +62,9 @@ const PARAM_SECTIONS = [
         { key: 'relief_mm', label: 'Relief', unit: 'mm', min: 1, max: 50, step: 1, dec: 0 },
         { key: 'vertical_exaggeration', label: 'Vertical exaggeration', unit: '×', min: 1, max: 5, step: 0.1, dec: 1 },
         { key: 'sea_level_m', label: 'Sea level', unit: 'm', min: -100, max: 100, step: 1, dec: 0 },
+        { key: 'surface_style', type: 'switch', label: 'Surface',
+          options: [['smooth', '◠ Smooth'], ['lowpoly', '◆ Low poly']],
+          hint: 'Low poly: big flat facets on an irregular triangulation, like folded paper. The Grid sets the number of facets across the model (try 30–80).' },
     ]},
     { title: 'Route', params: [
         { key: 'route_mode', type: 'switch', label: 'Route',
@@ -280,7 +284,14 @@ function setModel(data) {
     disposeMesh(wireMesh); disposeMesh(terrainMesh); disposeMesh(routeMesh); disposeMesh(frameMesh); disposeMesh(pillarMesh);
     terrainMesh = routeMesh = frameMesh = pillarMesh = wireMesh = null;
 
-    const terrainGeo = makeGeometry(data.terrain);
+    let terrainGeo = makeGeometry(data.terrain);
+    if (data.lowpoly) {
+        // Non-indexed so each facet gets its own flat normal, as it will print
+        const indexed = terrainGeo;
+        terrainGeo = indexed.toNonIndexed();
+        indexed.dispose();
+        terrainGeo.computeVertexNormals();
+    }
     terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
     wireMesh = new THREE.Mesh(terrainGeo, wireMat);
     wireMesh.visible = showWire;
@@ -364,7 +375,7 @@ let detailCenter = null;  // mm in model coordinates; null = middle of the track
 let showDetail = true;
 
 function detailWanted() {
-    return showDetail && state.preview.hasMesh && params.max_grid > PREVIEW_MAX_GRID;
+    return showDetail && state.preview.hasMesh && params.max_grid > PREVIEW_MAX_GRID && params.surface_style !== 'lowpoly';
 }
 
 function setDetail(data) {
